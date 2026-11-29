@@ -1,0 +1,16 @@
+# Dependências do backend (pinadas para build reproduzível — análogo ao npm ci).
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+alembic==1.14.0
+psycopg[binary]==3.2.3
+pydantic==2.10.4
+pydantic-settings==2.7.0
+pyjwt==2.10.1
+httpx==0.28.1
+# Focco (só leitura): empresas e plano de contas no Oracle (SQLAlchemy, dialeto oracle+oracledb). O servidor
+# exige modo thick (verificador de senha 0x939), com o Instant Client instalado na imagem (ver Dockerfile).
+oracledb==4.0.2
+
+# Dev/testes (mantidos aqui por simplicidade; a imagem de runtime não os usa em produção).
+pytest==8.3.4

@@ -1,0 +1,34 @@
+/* Tokens ProSystem — base extraída de prosystem_despesas (42).html (bloco :root).
+   Fonte única da identidade visual. Não alterar sem passar pelo doc de frontend do ProSystem.
+
+   REVISÃO DE CONTRASTE (ago/2026) — pedida em uso real: "está difícil ver os campos".
+   Mesma paleta, valores aprofundados: cada mudança preserva o matiz e mexe só na luz,
+   então a identidade (azul de valor, dourado de acumulado, tinta de superfície escura)
+   continua a mesma. Os originais ficam registrados aqui; voltar atrás é restaurar a linha.
+
+     --bg     era #ECF5FC   fundo da página meio tom abaixo: cartão branco vira cartão
+     --line   era #D7E9F8   filete de cartão/tabela: 1,1:1 sobre branco era invisível
+     --line2  era #E8F2FB   filete secundário, acompanha
+     --line3  (novo)        moldura do que é EDITÁVEL — campo não é cartão (~2,1:1)
+     --muted  era #5A7A9A   rótulos e apoio de leitura: 4,5:1 → 5,6:1
+     --faint  era #89A6C2   placeholder e apoio menor: 2,4:1 → 3,4:1 (mínimo utilizável)
+
+   SEGUNDA REVISÃO (ago/2026) — mesmo pedido, um degrau além: "está difícil visualizar"
+   nos textos de apoio de Cadastros (coluna de classes, dica, chips, cabeçalhos de
+   tabela), que são --muted/--faint em 9–11px. Mesmo método: matiz preservado (~211°),
+   só a luz desce. Medido sobre branco (piora ~12% sobre --bg, ainda dentro do alvo):
+
+     --muted  era #476A8F   5,6:1 → 7,5:1 (AAA para corpo pequeno)
+     --faint  era #6D8EAE   3,4:1 → 4,8:1 (placeholder passa AA de texto normal) */
+:root{
+  --ink:#0B1D3A; --ink2:#14345F; --panel:#0f2748;
+  --bg:#E3EEF8; --surface:#FFFFFF; --surface2:#F4FAFF;
+  --line:#B9D2E8; --line2:#DAE8F4; --line3:#9DB6CE;
+  --accent:#2F6FAE; --accent2:#1E5794; --accentSoft:#E1EEFB;
+  --up:#C0442E; --down:#1F7A5C;
+  --warn:#C77A16; --alert:#C0392B; --alertSoft:#F9E4E1; --downSoft:#DDF0E8;
+  --gold:#DDA32A; --muted:#35577D; --faint:#52769A; --text:#0B1D3A;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --sans:"Sora",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --shadow:0 1px 2px rgba(11,29,58,.06),0 6px 20px rgba(11,29,58,.06);
+}

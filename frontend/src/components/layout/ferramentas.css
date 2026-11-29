@@ -1,0 +1,10 @@
+/* Ferramentas de todas as telas (FerramentasTela.tsx). Só tokens de tokens.css. */
+
+/* «Esconder filtros»: todo bloco de filtro das telas leva a classe .filtros-tela. */
+body.filtros-ocultos .filtros-tela { display: none !important; }
+
+/* «Tela cheia»: a área da tela (.main) sem o menu lateral; rola por dentro.
+   :fullscreen pela Fullscreen API; .tela-cheia-simulada quando o navegador não deixa. */
+.app > .main:fullscreen,
+.app > .main.tela-cheia-simulada { overflow: auto; background: var(--bg); }
+.app > .main.tela-cheia-simulada { position: fixed; inset: 0; z-index: 300; }

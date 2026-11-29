@@ -1,0 +1,32 @@
+/* ===========================================================================
+   acesso.css — Central de Acesso. Só tokens de tokens.css. Telas escopadas em .ac.
+   =========================================================================== */
+
+.ac .ac-grade { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+.ac .ac-lista { max-height: 64vh; }
+.ac tr.ac-linha { cursor: pointer; }
+.ac tr.ac-linha:hover td,
+.ac tr.ac-linha.on td { background: var(--accentSoft); }
+.ac .ac-titulo { font-size: 13px; color: var(--ink); margin: 0 0 10px; }
+.ac .ac-form { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; }
+.ac .ac-form .ac-largo { grid-column: 1 / -1; }
+.ac .ac-form .label { display: block; font-size: 9.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+.ac .ac-sub { margin: 6px 0; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
+.ac .ac-matriz-wrap { max-height: 52vh; }
+.ac table.t.ac-matriz td.first { white-space: normal; min-width: 180px; }
+.ac .ac-grupo-acoes { display: flex; flex-wrap: wrap; gap: 4px; }
+.ac .ac-grupo-acoes .btn { color: var(--surface); border-color: rgba(255, 255, 255, .25); }
+.ac .seg .ac-nivel-nada.on { background: var(--muted); }
+.ac .seg .ac-nivel-ver.on { background: var(--accent); }
+.ac .seg .ac-nivel-editar.on { background: var(--down); }
+.ac .ac-perfis { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow: auto; }
+.ac .ac-perfil {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit;
+  padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--surface);
+}
+.ac .ac-perfil:hover { border-color: var(--accent); }
+.ac .ac-perfil.on { border-color: var(--accent); background: var(--accentSoft); }
+
+@media (max-width: 1100px) {
+  .ac .ac-grade { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,414 @@
+"""Schemas Pydantic da Gestão Operacional (contrato em docs/gestao-api.md)."""
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+Texto = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
+Obrigatorio = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+TextoLongo = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
+
+
+def _data(v: str) -> str:
+    """AAAA-MM-DD que existe no calendário e com ano de 1900 a 2199 (a mesma faixa do CampoData do front):
+    recusa o que sai de uma digitação pela metade (ano 0202) e datas como 31/02, que quebrariam o cálculo."""
+    try:
+        d = date.fromisoformat(v)
+    except ValueError:
+        raise ValueError("data inválida (use AAAA-MM-DD)") from None
+    if not 1900 <= d.year <= 2199:
+        raise ValueError("ano fora do intervalo aceito (1900 a 2199)")
+    return v
+
+
+def _data_opcional(v: str) -> str:
+    return v if v == "" else _data(v)
+
+
+def _competencia(v: str) -> str:
+    if not 1900 <= int(v[:4]) <= 2199:
+        raise ValueError("ano fora do intervalo aceito (1900 a 2199)")
+    return v
+
+
+_FORMATO_DATA = r"^\d{4}-\d{2}-\d{2}$"
+Data = Annotated[str, StringConstraints(pattern=_FORMATO_DATA), AfterValidator(_data)]
+DataOpcional = Annotated[str, StringConstraints(pattern=r"^(\d{4}-\d{2}-\d{2})?$"), AfterValidator(_data_opcional)]
+EmpresaChave = Annotated[str, StringConstraints(pattern=r"^\d{1,20}$")]
+EmpresaOuTodas = Annotated[str, StringConstraints(pattern=r"^(\d{1,20})?$")]
+Competencia = Annotated[str, StringConstraints(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"), AfterValidator(_competencia)]
+ContaFocco = Annotated[str, StringConstraints(pattern=r"^\d{1,20}$")]
+ContaOuGeral = Annotated[str, StringConstraints(pattern=r"^(\d{1,20})?$")]
+Login = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+Esfera = Literal["Federal", "Estadual", "Municipal"]
+TipoCertificado = Literal["A1", "A3", "Outro"]
+Periodicidade = Literal["Semanal", "Mensal", "Bimestral", "Trimestral", "Semestral", "Anual"]
+SituacaoProcesso = Literal["Em andamento", "Aguardando retorno", "Concluído", "Arquivado"]
+SituacaoIntimacao = Literal["Em análise", "Em atendimento", "Respondida", "Arquivada"]
+
+
+class _Entrada(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+# ---------------------------------------------------------------- contexto ----
+class UsuarioGestao(BaseModel):
+    username: str
+    nome: str
+
+
+class EmpresaGestao(BaseModel):
+    """Empresa do Focco: matriz + filiais pela raiz do CNPJ (`chave` = código da matriz, `empresas` = os códigos)."""
+    chave: str
+    nome: str
+    cnpj: str
+    empresas: list[int]
+
+
+EmpresaFocco = EmpresaGestao
+
+
+class EmpresaConta(BaseModel):
+    """Empresa (chave do grupo) em que uma conta analítica está cadastrada no Focco, com a descrição e o reduzido de lá."""
+    empresa: int
+    descricao: str = ""
+    reduzido: str = ""
+
+
+class ContaFoccoPlano(BaseModel):
+    """Conta do plano do Focco (níveis 1 a 5); as analíticas trazem as empresas em que estão cadastradas."""
+    conta: str
+    descricao: str
+    reduzido: str
+    nivel: int
+    ativa: bool
+    empresas: list[EmpresaConta]
+
+
+class Contexto(BaseModel):
+    usuario: str
+    # Quem pode editar os cadastros (Central de Acesso) vê todos os registros e alterna «Todos / Meus».
+    gestor: bool
+    usuarios: list[UsuarioGestao]
+    empresas: list[EmpresaGestao]
+    # Aviso quando o Focco não respondeu (a lista de empresas vem vazia; os registros continuam).
+    aviso: str = ""
+
+
+# ---------------------------------------------------------------- registros ----
+class Obrigacao(BaseModel):
+    id: int
+    nome: str
+    esfera: str
+    atividades: int = 0
+
+
+class Certificado(BaseModel):
+    id: int
+    empresa: str
+    empresaNome: str
+    nome: str
+    tipo: str
+    validade: str
+    responsavel: str
+    obs: str
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+class Conclusao(BaseModel):
+    id: int
+    vencimento: str
+    concluidoEm: str | None
+    concluidoPor: str
+    obs: str
+
+
+class Atividade(BaseModel):
+    """Atividade fiscal recorrente (o lado contábil é o fechamento do balancete)."""
+    id: int
+    empresa: str
+    empresaNome: str
+    descricao: str
+    obrigacaoId: int
+    obrigacaoNome: str
+    responsavel: str
+    periodicidade: str
+    primeiroVencimento: str
+    proximoVencimento: str
+    obs: str
+    ultimaConclusao: Conclusao | None
+    conclusoes: int
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+class Processo(BaseModel):
+    id: int
+    empresa: str
+    empresaNome: str
+    numero: str
+    assunto: str
+    prazo: str
+    situacao: str
+    responsavel: str
+    obs: str
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+class Intimacao(BaseModel):
+    id: int
+    empresa: str
+    empresaNome: str
+    orgao: str
+    numero: str
+    assunto: str
+    ciencia: str
+    prazo: str
+    situacao: str
+    responsavel: str
+    obs: str
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+class Registros(BaseModel):
+    """Tudo o que a pessoa pode ver na visão pedida (`todos` só vale para gestor)."""
+    escopo: Literal["todos", "meus"]
+    obrigacoes: list[Obrigacao]
+    certificados: list[Certificado]
+    atividades: list[Atividade]
+    processos: list[Processo]
+    intimacoes: list[Intimacao]
+
+
+# ---------------------------------------------------------------- entradas ----
+class ObrigacaoIn(_Entrada):
+    nome: Obrigatorio
+    esfera: Esfera
+
+
+class CertificadoIn(_Entrada):
+    empresa: EmpresaChave
+    nome: Obrigatorio
+    tipo: TipoCertificado
+    validade: Data
+    responsavel: Login
+    obs: TextoLongo = ""
+
+
+class AtividadeIn(_Entrada):
+    empresa: EmpresaChave
+    descricao: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    obrigacaoId: int = Field(ge=1)
+    responsavel: Login
+    periodicidade: Periodicidade
+    primeiroVencimento: Data
+    obs: TextoLongo = ""
+
+
+class ProcessoIn(_Entrada):
+    empresa: EmpresaChave
+    numero: Obrigatorio
+    assunto: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    prazo: DataOpcional = ""
+    situacao: SituacaoProcesso
+    responsavel: Login
+    obs: TextoLongo = ""
+
+
+class IntimacaoIn(_Entrada):
+    empresa: EmpresaChave
+    orgao: Obrigatorio
+    numero: Obrigatorio
+    assunto: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    ciencia: Data
+    prazo: Data
+    situacao: SituacaoIntimacao
+    responsavel: Login
+    obs: TextoLongo = ""
+
+
+class ConclusaoIn(_Entrada):
+    obs: TextoLongo = ""
+
+
+class AcompanhamentoProcessoIn(_Entrada):
+    """O que o responsável atualiza no processo: situação, próximo prazo e observações."""
+    situacao: SituacaoProcesso
+    prazo: DataOpcional = ""
+    obs: TextoLongo = ""
+
+
+class AcompanhamentoIntimacaoIn(_Entrada):
+    """O que o responsável atualiza na intimação: situação e observações (o prazo de resposta é do órgão)."""
+    situacao: SituacaoIntimacao
+    obs: TextoLongo = ""
+
+
+# ---------------------------------------------------------------- fechamento do balancete ----
+SituacaoConta = Literal["ok", "andamento", "na"]
+
+
+class ContaBalancete(BaseModel):
+    """Nó da árvore do plano. Contas sintéticas (níveis 1 a 4) vêm só com código, descrição e nível; a
+    analítica (nível 5) traz prazo, responsável e situação do mês (situação vazia = pendente)."""
+    conta: str
+    descricao: str
+    nivel: int
+    reduzido: str = ""
+    diaUtil: int | None = None
+    prazo: str = ""
+    # De onde veio o prazo / o responsável: «conta» (a própria), «grupo» (uma conta de cima), «geral» ou «».
+    origemPrazo: str = ""
+    responsavel: str = ""
+    origemResponsavel: str = ""
+    situacao: str = ""
+    obs: str = ""
+    marcadoPor: str = ""
+    marcadoEm: str | None = None
+
+
+class Balancete(BaseModel):
+    empresa: str
+    competencia: str
+    escopo: Literal["todos", "meus"]
+    # Prazo geral do mês (Nº dia útil do mês seguinte) e o calendário de dias não úteis usado.
+    diaUtilGeral: int | None
+    prazoGeral: str
+    calendario: str
+    contas: list[ContaBalancete]
+
+
+class MarcaBalanceteIn(_Entrada):
+    empresa: EmpresaChave
+    competencia: Competencia
+    conta: ContaFocco
+    # Vazio = volta a pendente.
+    situacao: Literal["", "ok", "andamento", "na"]
+    obs: TextoLongo = ""
+
+
+class PrazoBalancete(BaseModel):
+    id: int
+    conta: str
+    contaNome: str
+    competencia: str
+    diaUtil: int | None
+    calendario: str
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+class PrazoBalanceteIn(_Entrada):
+    """Vale a partir de `competencia`. Conta vazia = prazo geral (dia útil obrigatório); numa conta, dia útil
+    vazio = volta a seguir a regra de cima."""
+    conta: ContaOuGeral = ""
+    competencia: Competencia
+    diaUtil: int | None = Field(default=None, ge=1, le=22)
+    calendario: Annotated[str, StringConstraints(max_length=40)] = ""
+
+    @model_validator(mode="after")
+    def _geral_tem_dia(self) -> "PrazoBalanceteIn":
+        if not self.conta and self.diaUtil is None:
+            raise ValueError("o prazo geral precisa do dia útil")
+        return self
+
+
+class ResponsavelBalancete(BaseModel):
+    id: int
+    empresa: str
+    conta: str
+    contaNome: str
+    competencia: str
+    responsavel: str
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+class ResponsavelBalanceteIn(_Entrada):
+    """Vale a partir de `competencia`. Empresa vazia = todas; conta vazia = geral; responsável vazio = volta a
+    seguir a regra de cima."""
+    empresa: EmpresaOuTodas = ""
+    conta: ContaOuGeral = ""
+    competencia: Competencia
+    responsavel: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] = ""
+
+
+class CalendarioOpcao(BaseModel):
+    id: str
+    nome: str
+
+
+class RegrasBalancete(BaseModel):
+    prazos: list[PrazoBalancete]
+    responsaveis: list[ResponsavelBalancete]
+    calendarios: list[CalendarioOpcao]
+
+
+class ResumoResponsavel(BaseModel):
+    responsavel: str
+    total: int
+    # OK + não se aplica.
+    concluidas: int
+    andamento: int
+    # Sem marca.
+    pendentes: int
+    # Em aberto (pendente ou em andamento) com o prazo passado.
+    atrasadas: int
+    # Menor prazo entre as contas em aberto ('' = nenhuma em aberto ou sem prazo).
+    proximoPrazo: str
+
+
+class ResumoEmpresa(BaseModel):
+    empresa: str
+    empresaNome: str
+    porResponsavel: list[ResumoResponsavel]
+
+
+class ResumoBalancete(BaseModel):
+    competencia: str
+    escopo: Literal["todos", "meus"]
+    prazoGeral: str
+    empresas: list[ResumoEmpresa]
+    aviso: str = ""
+
+
+# ---------------------------------------------------------------- calendário de dias não úteis ----
+class DiaNaoUtil(BaseModel):
+    data: str
+    descricao: str
+    tipo: str
+
+
+class Calendario(BaseModel):
+    id: str
+    nome: str
+    inicio: str
+    fim: str
+    descricao: str
+    dias: list[DiaNaoUtil]
+    # Prazos do balancete que usam este calendário (não pode ser excluído enquanto houver).
+    emUso: int = 0
+    alteradoEm: str | None
+    alteradoPor: str
+
+
+CompetenciaOuVazia = Annotated[str, StringConstraints(pattern=r"^((19|20|21)\d{2}-(0[1-9]|1[0-2]))?$")]
+
+
+class CalendarioIn(_Entrada):
+    nome: Obrigatorio
+    inicio: CompetenciaOuVazia = ""
+    fim: CompetenciaOuVazia = ""
+    descricao: TextoLongo = ""
+    # Só ao criar: copia os dias de outro calendário.
+    copiarDe: Annotated[str, StringConstraints(max_length=40)] = ""
+
+
+class DiaNaoUtilIn(_Entrada):
+    data: Data
+    descricao: Texto = ""
+    tipo: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] = "Dia não útil"

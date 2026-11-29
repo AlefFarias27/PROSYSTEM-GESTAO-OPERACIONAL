@@ -1,0 +1,85 @@
+# ProSystem · Gestão Operacional — 2 containers (backend FastAPI + frontend Nginx) + Postgres.
+# O frontend (Nginx) serve o SPA e faz reverse-proxy de /api,/sso,/logout,/health ao
+# backend => browser vê UMA origem só => cookie httpOnly de SSO funciona (mesma origem).
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: prosystem_gestao_db
+    environment:
+      POSTGRES_USER: appuser
+      POSTGRES_PASSWORD: apppassword
+      POSTGRES_DB: appdb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${DB_PORT:-5432}:5432"        # escolher porta livre no host
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d appdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: prosystem_gestao_backend
+    environment:
+      ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql+psycopg://appuser:apppassword@db:5432/appdb
+      # --- SSO / sessão (valores vêm do .env; NUNCA commitar valores reais) ---
+      SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
+      PORTAL_URL: ${PORTAL_URL:-}
+      PORTAL_LOGIN_URL: ${PORTAL_LOGIN_URL:-}
+      SESSION_SECRET: ${SESSION_SECRET:-dev_secret_inseguro_trocar}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      DEV_LOGIN_SEM_SSO: ${DEV_LOGIN_SEM_SSO:-false}
+      ACESSO_PAPEIS_ADMIN: ${ACESSO_PAPEIS_ADMIN:-admin,administrador}
+      ACESSO_ADMINS: ${ACESSO_ADMINS:-}
+      # --- Focco (só leitura): empresas e plano de contas. Valores vêm do .env. Vazio = rotas do Focco 503.
+      FOCCO_HOST: ${FOCCO_HOST:-}
+      FOCCO_PORT: ${FOCCO_PORT:-1521}
+      FOCCO_SERVICE_NAME: ${FOCCO_SERVICE_NAME:-}
+      FOCCO_USERNAME: ${FOCCO_USERNAME:-}
+      FOCCO_PASSWORD: ${FOCCO_PASSWORD:-}
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"   # opcional no padrão proxy; útil p/ debug/health
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app-network
+      - sso-bridge                     # alcança o backend da Central p/ o exchange do SSO
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: prosystem_gestao_frontend
+    ports:
+      - "${FRONTEND_PORT:-5173}:5173"  # ponto de entrada do browser (SPA + proxy /api)
+    depends_on:
+      - backend
+    networks:
+      - app-network
+
+volumes:
+  pgdata:
+
+networks:
+  app-network:
+    driver: bridge
+    # Sub-rede FIXA (obrigatório neste host): sem `subnet:` o Docker sorteia faixas que podem conter as VLANs
+    # dos firewalls, e o conflito falha em silêncio. Cada app precisa de um /24 próprio; se dois apps subirem
+    # com o mesmo /24, o segundo FALHA em voz alta ("Pool overlaps"). O ProSystem · Contabilidade usa
+    # 172.16.30.0/24. CONFERIR no servidor (`docker network ls` + `docker network inspect`) antes do 1º `up`.
+    ipam:
+      config:
+        - subnet: 172.16.31.0/24   # livre na máquina de desenvolvimento em 24/11/2026
+  # Rede dedicada compartilhada com a Central de Acessos (criada fora do compose:
+  # `docker network create sso-bridge`). Isola o tráfego do exchange de SSO.
+  sso-bridge:
+    external: true

@@ -1,0 +1,697 @@
+/* ===========================================================================
+   CASCA PROSYSTEM — barra lateral + barra do topo
+   ---------------------------------------------------------------------------
+   Arquivo autocontido, extraído VERBATIM de controle-de-despesas em 01/09/2026.
+   Não é reescrita: é a união de duas fatias, na MESMA ORDEM em que a app as
+   carrega (prosystem.css primeiro, ui.css depois). A ordem é o que faz a
+   sobreposição funcionar — inverter faz o menu voltar ao desenho antigo.
+
+     BLOCO 1  base + estrutura      prosystem.css:7-49 e 139-141
+     BLOCO 2  desenho atual         ui.css:34-51 e 53-616 (seções 1, 2 e 3)
+     BLOCO 3  ajustes tardios       ui.css:1892, 2031-2032, 2593
+
+   DEPENDE de tokens.css (importado abaixo): toda cor aqui é variável dele ou
+   uma transparência dela. Nenhuma cor nova.
+
+   NÃO EDITE valores para "adaptar ao projeto". O que muda entre sistemas é o
+   conteúdo (itens de menu, título, marca), não a folha.
+   =========================================================================== */
+
+@import "./tokens.css";
+
+/* ============================ BLOCO 1 · base + estrutura ============================
+   prosystem.css é a cópia verbatim do HTML original do ProSystem. As classes são o
+   CONTRATO: o componente usa exatamente estes nomes, então qualquer desvio visual
+   aparece como diff nesta folha e não como efeito colateral de refatoração. */
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--sans);background:var(--bg);color:var(--text);font-size:11px;line-height:1.45;-webkit-font-smoothing:antialiased}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+button{font-family:inherit}
+.app{display:flex;min-height:100vh}
+.side{width:250px;flex:0 0 250px;background:linear-gradient(180deg,#0B1D3A,#14345F);color:#c9d6e2;position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;transition:width .16s ease,flex-basis .16s ease}
+.brand{padding:18px 20px 14px;border-bottom:1px solid rgba(255,255,255,.07)}
+.brand .blogo{display:block;width:100%;max-width:186px;height:auto}
+.brand .bmark{display:none;width:34px;height:auto;margin:0 auto}
+.brand .bsys{font-size:8.5px;color:#8aa0b5;margin-top:10px;letter-spacing:1.1px;text-transform:uppercase;font-weight:700}
+.brand .bmotto{display:block;width:100%;max-width:198px;height:auto;margin-top:13px;opacity:.96}
+.nav{padding:10px 10px 20px;flex:1}
+.nav .grp{margin:14px 0 4px;padding:0 12px;font-size:9px;letter-spacing:1.2px;text-transform:uppercase;color:#6a8098;font-weight:700;display:flex;align-items:center;gap:7px}
+.nav .grp .dot{width:6px;height:6px;border-radius:50%}
+.nav a{display:flex;align-items:center;gap:9px;padding:8px 12px;border-radius:8px;color:#b8c6d4;cursor:pointer;font-size:11px;font-weight:500;margin:1px 0;transition:.12s}
+.nav a:hover{background:rgba(255,255,255,.06);color:#fff}
+.nav a.on{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#fff;font-weight:600;box-shadow:0 2px 10px rgba(47,111,174,.4)}
+.nav a .ic{width:15px;text-align:center;opacity:.9;font-size:10.5px}
+.side .foot{padding:12px 18px;border-top:1px solid rgba(255,255,255,.07);font-size:9px;color:#6a8098}
+.sidetoggle{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:#fff;width:34px;height:34px;border-radius:8px;cursor:pointer;font-size:13px;display:grid;place-items:center;flex:0 0 auto;transition:.12s}
+.sidetoggle:hover{background:rgba(255,255,255,.2)}
+.crumbleft{display:flex;align-items:center;gap:12px;min-width:0}
+.app.collapsed .side{width:66px;flex-basis:66px}
+.app.collapsed .brand{padding:16px 0 14px}
+.app.collapsed .brand .blogo,.app.collapsed .brand .bsys,.app.collapsed .brand .bmotto{display:none}
+.app.collapsed .brand .bmark{display:block}
+.app.collapsed .nav{padding:10px 8px 20px}
+.app.collapsed .nav .grp{display:none}
+.app.collapsed .nav a{justify-content:center;gap:0;padding:11px 0}
+.app.collapsed .nav a .mlbl{display:none}
+.app.collapsed .nav a .ic{font-size:14px}
+.app.collapsed .side .foot{display:none}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:40}
+.crumbs{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 22px;background:linear-gradient(120deg,#0B1D3A,#14345F 55%,#1b4b7f);color:#fff}
+.crumbs .tt{font-size:14px;font-weight:700;color:#fff}
+.crumbs .tt small{display:block;font-size:10px;font-weight:500;color:#a9c4e0;margin-top:1px}
+.gsearch{flex:1;max-width:340px;display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.20);border-radius:9px;padding:0 12px;height:34px;color:#cfe0f2;backdrop-filter:blur(8px)}
+.gsearch input{flex:1;background:transparent;border:0;outline:none;color:#fff;font-size:11px;height:32px}
+.gsearch input::placeholder{color:#9fbcda}
+.crumbs .fgrp>label{color:#a9c4e0}
+.content{padding:18px 22px 60px;max-width:1500px}
+
+/* .crumbright e .fbtn moram longe na folha original (linhas 139-141) porque
+   nasceram com o bloco de filtros; a barra do topo usa os dois. */
+.crumbright{display:flex;align-items:center;gap:12px}
+.fbtn{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:8px;height:30px;padding:0 12px;font-size:11px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:background .15s}
+.fbtn:hover{background:rgba(255,255,255,.22)}
+
+/* Densidade das tabelas: o menu «Exibição» da barra do topo escreve `body.dens-*`.
+   Estas duas linhas são o que o controle ACIONA — mantenha-as (ou reescreva-as para
+   as tabelas do seu projeto), senão o controle existe e não faz nada. */
+body.dens-compact table.t th,body.dens-compact table.t td{padding:3px 8px}
+body.dens-amplo table.t th,body.dens-amplo table.t td{padding:11px 13px}
+
+
+/* ====================== BLOCO 2 · desenho atual (camada de UI) ======================
+   ui.css carrega DEPOIS e é onde vivem as decisões novas: ícone Lucide em caixa fixa,
+   item ativo com barra dourada, distintivo, subnível, contexto da base, bloco de
+   sessão, balão do modo recolhido, busca global como botão, pastilha de período e
+   menu Exibição. */
+
+/* ==================================================== 1. Área útil e grades */
+
+/* A folha original limita o conteúdo a 1500px. Em monitor grande isso deixa uma faixa
+   morta à direita justamente onde a matriz precisa de espaço. */
+.content {
+  max-width: none;
+  padding: 16px 24px 60px;
+}
+
+/* Grades que se adaptam à largura em vez de ficarem presas em 4 colunas. */
+.grid.auto-4 { grid-template-columns: repeat(auto-fit, minmax(255px, 1fr)); }
+.grid.auto-3 { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+
+/* Bloco principal maior que o de apoio: hierarquia também na largura. */
+.grid.g-wide { grid-template-columns: 1.65fr 1fr; }
+@media (max-width: 1180px) {
+  .grid.g-wide { grid-template-columns: 1fr; }
+}
+
+/* ================================================ 2. Menu lateral */
+
+/* A folha original desenha o menu com glifos de texto, ponto colorido por grupo e item
+   ativo em gradiente com brilho. Aqui o desenho é reencaixado sobre a mesma marcação:
+   ícone em caixa fixa (Lucide), rótulo de grupo separando as seções por espaço, e o
+   ativo em gradiente com uma barra dourada. Mesma paleta — o azul claro #4f93d6 já
+   existe na folha original (gradiente das barras), não é cor nova.
+
+   ESCALA. O menu é a moldura permanente da tela: ele é lido de relance, dezenas de vezes
+   por sessão, e por isso responde a densidade menor que o conteúdo, não maior. Os itens
+   estavam a 11.5px em caixas de 34px — menores que qualquer rótulo do corpo da página, o
+   que fazia a navegação parecer nota de rodapé. Aqui vão a 12.5px em caixas de 40px, com
+   ícone de 18px: o alvo do mouse cresce junto e a coluna respira.
+
+   SUBLINHADO. `.nav a` nunca zerou `text-decoration`, então os rótulos saíam sublinhados
+   pelo padrão do browser — a marca visual de "link de documento" numa lista de botões de
+   navegação. É o detalhe que mais denunciava a barra. */
+
+.side {
+  position: sticky;
+  /* Chapado no lugar do gradiente vertical: o degradê clareava o pé da barra justamente
+     onde ficam os blocos de contexto, e eles perdiam contraste contra o próprio fundo. */
+  background: var(--ink);
+  border-right: 1px solid rgba(255, 255, 255, .06);
+}
+
+/* ---- Marca ---- */
+
+/* O lema desceu para o rodapé: três elementos de marca empilhados comiam 110px antes do
+   primeiro item do menu, e o rodapé ainda repetia o nome da empresa. */
+.brand { padding: 18px 20px 15px; }
+.brand .brow { display: flex; align-items: center; }
+.brand .brow .blogo { flex: 1 1 auto; min-width: 0; max-width: 170px; }
+
+/* ---- Grupo ---- */
+
+/* O ponto dourado/azul/cinza por grupo era cor sem significado, competindo com o
+   distintivo, que tem. E o filete que o substituiu virou ruído: com o intervalo maior
+   entre as seções, o espaço já separa. Sobra o rótulo, que é o que informa. */
+.nav .grp {
+  gap: 0;
+  margin: 20px 0 7px;
+  padding: 0 12px;
+  font-size: 9.5px;
+  letter-spacing: 1.4px;
+  color: #61799a;
+}
+.nav > div:first-child .grp { margin-top: 4px; }
+
+/* ---- Item ---- */
+
+.nav a {
+  position: relative;
+  gap: 12px;
+  min-height: 40px;
+  padding: 9px 12px;
+  margin: 2px 0;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  /* O padrão do browser sublinhava todo rótulo do menu. */
+  text-decoration: none;
+}
+/* Caixa fixa: ícones de larguras diferentes desalinhavam todos os rótulos. */
+.nav a .ic {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font-size: inherit;
+  opacity: .78;
+  transition: opacity .12s;
+}
+.nav a:hover .ic { opacity: 1; }
+.nav a .mlbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Ativo: gradiente cheio e barra dourada. O gradiente é o do original; o que muda é a
+   barra, que deixa a seção corrente localizável na varredura vertical mesmo quando o
+   gradiente se confunde com o fundo — e o dourado é a cor de destaque da identidade,
+   já usada no distintivo de ação. */
+.nav a.on {
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 2px 12px rgba(47, 111, 174, .28);
+}
+.nav a.on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 3px 0 0 3px;
+  background: var(--gold);
+}
+.nav a.on .ic { opacity: 1; }
+
+/* ---- Distintivo ---- */
+
+/* Dourado só para o que pede ação. Contagem informativa fica neutra: senão o número
+   mais chamativo do menu é justamente o que não pede nada. */
+.nav a .nbadge {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3.5px 7px;
+  border-radius: 20px;
+}
+.nav a .nbadge.neutro { background: rgba(255, 255, 255, .09); color: #93a8be; }
+.nav a .nbadge.aviso { background: var(--gold); color: #2b1e00; }
+.nav a.on .nbadge.neutro { background: rgba(255, 255, 255, .2); color: #fff; }
+
+/* ---- Subníveis ---- */
+
+/* A guia entra na coluna do rótulo do pai (ícone 20 + folga 12), então o subnível
+   pendura exatamente do texto de que depende. */
+.subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 2px 0 7px 32px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, .1);
+}
+.subnav a {
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #93a8be;
+  border-radius: 6px;
+  text-decoration: none;
+}
+.subnav a:hover { background: rgba(255, 255, 255, .05); color: #fff; }
+.subnav a.on { background: rgba(79, 147, 214, .16); color: #fff; font-weight: 600; }
+
+/* ---- Contexto da base ---- */
+
+.side-base {
+  margin: 6px 12px 9px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+.side-base .sb-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 8.5px;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #6a8098;
+}
+.side-base .sb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--down);
+  box-shadow: 0 0 0 2px rgba(31, 122, 92, .25);
+}
+.side-base .sb-dot.vazia { background: var(--gold); box-shadow: 0 0 0 2px rgba(221, 163, 42, .25); }
+.side-base .sb-v {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #dbe8f5;
+  margin-top: 5px;
+}
+.side-base .sb-v.vazia { color: var(--gold); font-family: var(--sans); }
+.side-base .sb-s { font-size: 9px; color: #8aa0b5; margin-top: 3px; line-height: 1.4; }
+.app.collapsed .side-base { display: none; }
+
+/* ---- Sessão ---- */
+
+/* A app tem SSO desde o começo e não mostrava quem estava logado nem oferecia saída. */
+.side-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 12px 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .04);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+.side-user .su-av {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .3px;
+}
+.side-user .su-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.side-user .su-n {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #dbe8f5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-user .su-r {
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: .8px;
+  font-weight: 700;
+  color: #6a8098;
+}
+.side-user .su-out {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #8aa0b5;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.side-user .su-out:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+
+.app.collapsed .side-user { margin: 0 8px 10px; padding: 6px; justify-content: center; }
+.app.collapsed .side-user .su-txt,
+.app.collapsed .side-user .su-out { display: none; }
+
+/* ---- Recolher: o último controle da barra ---- */
+
+/* Linha rotulada de largura inteira, com filete acima que a separa do menu. Como ícone
+   mudo na linha da marca ela era um alvo de 28px disputando espaço com o logotipo e sem
+   dizer o que fazia; aqui o texto explica e o alvo atravessa a coluna. */
+.side .sidetoggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  height: auto;
+  margin: 0 12px 6px;
+  padding: 10px 12px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, .07);
+  border-radius: 0;
+  color: #8aa0b5;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: .2px;
+  text-align: left;
+  transition: color .12s;
+}
+.side .sidetoggle .ic { flex: 0 0 auto; display: grid; place-items: center; width: 20px; height: 20px; }
+.side .sidetoggle .st-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side .sidetoggle:hover { background: transparent; color: #fff; }
+
+/* ---- Rodapé: o lema, que saiu do topo ---- */
+
+.side .foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 18px 16px;
+  border-top: 0;
+}
+.side .foot .bmotto { display: block; width: 100%; max-width: 152px; height: auto; opacity: .7; }
+
+/* ---- Modo recolhido ---- */
+
+/* Separador dos grupos sem rótulo: a divisão continua, o texto não cabe. */
+.grpsep { height: 1px; background: rgba(255, 255, 255, .08); margin: 9px 6px; }
+.app:not(.collapsed) .grpsep { display: none; }
+
+.app.collapsed .brand { padding: 16px 0 13px; }
+.app.collapsed .brand .brow { justify-content: center; }
+.app.collapsed .brand .brow .blogo { display: none; }
+
+.app.collapsed .nav a { padding: 10px 0; min-height: 40px; }
+.app.collapsed .nav a .ic { width: 22px; height: 22px; }
+.app.collapsed .nav a.on::before { top: 0; bottom: 0; }
+
+/* Recolhido: sobra a seta, centrada na mesma coluna dos ícones do menu. */
+.app.collapsed .side .sidetoggle { margin: 0 8px 6px; padding: 10px 0; justify-content: center; }
+.app.collapsed .side .sidetoggle .st-lbl { display: none; }
+
+/* Balão de rótulo: recolhido, o texto simplesmente sumia. */
+.app.collapsed .nav a::after {
+  content: attr(data-lbl);
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 80;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .12s;
+}
+.app.collapsed .nav a:hover::after { opacity: 1; }
+.app.collapsed .nav a .nbadge {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  padding: 2px 4px;
+  font-size: 7.5px;
+}
+
+/* ==================================================== 3. Barra do topo */
+
+/* Sarjeta de 24px, a mesma de `.filters` e `.content`: sem o botão de recolher no meio,
+   o título passa a nascer na mesma coluna do que vem abaixo dele. */
+.crumbs { gap: 14px; padding: 13px 22px 13px 24px; }
+.crumbleft { flex: 0 1 auto; }
+.crumbs .tt { line-height: 1.25; }
+
+/* A caixa de busca do original existia na folha e não era usada. Agora é o gatilho da
+   paleta de comandos. */
+.gsearch.gbtn {
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background .14s, border-color .14s;
+}
+.gsearch.gbtn:hover {
+  background: rgba(255, 255, 255, .2);
+  border-color: rgba(255, 255, 255, .34);
+}
+.gsearch .gic { font-size: 13px; opacity: .85; }
+.gsearch .gtx {
+  flex: 1;
+  font-size: 11px;
+  color: #9fbcda;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gsearch .gkbd {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: .3px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .14);
+  color: #cfe0f2;
+}
+@media (max-width: 1080px) {
+  .gsearch .gtx, .gsearch .gkbd { display: none; }
+  .gsearch.gbtn { max-width: 44px; justify-content: center; }
+}
+
+/* Pastilha do recorte de período: com o bloco de filtros recolhido, ainda dá para ver
+   de que janela é o número na tela. */
+.tchip {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #cfe0f2;
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 8px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.tchip.on {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: #2b1e00;
+  cursor: pointer;
+}
+.tchip.on:hover { filter: brightness(1.08); }
+
+.fbtn.ghost { background: transparent; }
+.fbtn.ghost:hover { background: rgba(255, 255, 255, .16); }
+.fbtn.on { background: rgba(255, 255, 255, .24); }
+
+/* Contador no botão de filtros. */
+.fbtn .cnt {
+  background: var(--gold);
+  color: #2b1e00;
+  font-size: 9px;
+  font-weight: 800;
+  border-radius: 20px;
+  padding: 1px 6px;
+  margin-left: 2px;
+}
+
+/* Menu Exibição: zoom e densidade saem de duas caixas permanentes no cabeçalho. */
+.exib { position: relative; }
+.popmenu {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 70;
+  width: 260px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 18px 46px rgba(11, 29, 58, .28);
+  color: var(--text);
+}
+.popmenu .pm-l {
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: .7px;
+  font-weight: 700;
+  color: var(--faint);
+  margin: 4px 2px 5px;
+}
+.popmenu .pm-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin-bottom: 8px;
+}
+.popmenu .pm-seg button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  padding: 6px 4px;
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.popmenu .pm-seg button:hover { color: var(--accent2); }
+.popmenu .pm-seg button.on { background: var(--accent); color: #fff; }
+/* Sem itens depois do último grupo, a margem de baixo viraria uma sobra de 18px. */
+.popmenu .pm-seg:last-child { margin-bottom: 0; }
+
+/* ---- Sino de alertas: despesas manuais e comentários de outras pessoas ---- */
+
+.alertas { position: relative; }
+/* Quadrado: só o ícone dentro, sem rótulo para o padding lateral do `.fbtn` sustentar. */
+.abtn { padding: 0; width: 32px; justify-content: center; position: relative; }
+.abtn svg { display: block; }
+/* O contador do sino flutua sobre a borda do botão, e não em linha como o de Filtros:
+   aqui não há texto ao lado para ele acompanhar. */
+.abtn .cnt {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  margin: 0;
+  min-width: 15px;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 0 0 1.5px var(--ink2);
+}
+
+.alpop { width: 380px; padding: 10px 8px 8px; }
+.alpop .pm-l { display: flex; align-items: baseline; gap: 6px; margin: 2px 4px 8px; }
+.alpop .al-sub {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+/* Rola a lista, não o painel: o cabeçalho e o aviso de teto ficam à vista. */
+.al-lista { max-height: min(56vh, 420px); overflow-y: auto; }
+.al-lista .empty { padding: 18px 8px; }
+
+.al-it {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 7px 8px 8px;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--text);
+}
+.al-it:hover { background: var(--surface2); }
+.al-it + .al-it { border-top: 1px solid var(--line2); border-radius: 0 0 8px 8px; }
+/* O que chegou depois da última visita: barra dourada à esquerda, a mesma cor que o
+   contador do sino — quem abriu o painel por causa do número acha o número aqui. */
+.al-it.nova { box-shadow: inset 2px 0 0 var(--gold); }
+
+.al-h { display: flex; align-items: baseline; gap: 8px; }
+.al-tag {
+  font-size: 8.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.al-tag.tm { background: var(--accentSoft); color: var(--accent2); }
+.al-tag.tc { background: var(--downSoft); color: var(--down); }
+/* Correção de competência. O pedido PENDENTE é o único aviso do sino que pede uma ação de
+   quem o recebe, e leva o dourado que o menu lateral reserva para exatamente isso; a decisão
+   já tomada é informação e fica na tinta neutra. */
+.al-tag.tp { background: var(--gold); color: #2b1e00; }
+.al-tag.tk { background: var(--surface2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.al-q {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.al-onde {
+  margin-top: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+/* Duas linhas de comentário no aviso; o texto inteiro está na despesa, que é onde se
+   responde. Sem o corte, uma apuração longa empurraria as outras novidades para fora. */
+.al-txt {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.al-autor { margin-top: 3px; font-size: 9px; color: var(--faint); }
+
+.al-erro {
+  margin: 0 4px 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--alert);
+  background: var(--alertSoft);
+  font-size: 9.5px;
+  color: var(--text);
+}
+.al-mais {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line2);
+  font-size: 9px;
+  color: var(--faint);
+  text-align: center;
+}
+
+
+/* ==================== BLOCO 3 · ajustes tardios da casca ====================
+   Três linhas que moram nas seções de LEGIBILIDADE de ui.css (1892, 2031-2032) e no
+   media query de 760px (2593). Ficam aqui porque, fora do arquivo original, elas
+   perderiam o vizinho que explicava o motivo — e sem elas o subtítulo do topo, o
+   subnível e o rodapé do menu saem um degrau menores. */
+
+.crumbs .tt small { font-size: 10.5px; }
+.subnav a { font-size: 11.5px; }
+.side-base .sb-s { font-size: 9.5px; }
+
+@media (max-width: 760px) {
+  /* A sarjeta dupla de 24px custa 48px úteis num ecrã de 400. */
+  .content { padding: 12px 14px 60px; }
+}
+
+/* ALTERAÇÃO LOCAL (ProSystem · Contabilidade, out/2026) — fora do kit original:
+   título de seção do menu como botão que recolhe/expande a seção (Sidebar.tsx). */
+.nav button.grp-toggle {
+  width: 100%; background: none; border: 0; cursor: pointer; font-family: inherit; text-align: left;
+  justify-content: space-between; border-radius: 6px;
+}
+.nav button.grp-toggle:hover { color: #b8c6d4; background: rgba(255, 255, 255, .04); }
+.nav button.grp-toggle .grp-seta { flex: 0 0 auto; opacity: .7; transition: transform .15s; }
+.nav button.grp-toggle.fechado .grp-seta { transform: rotate(-90deg); }
