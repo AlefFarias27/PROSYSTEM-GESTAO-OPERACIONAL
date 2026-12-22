@@ -1,9 +1,9 @@
 /** Chamadas à API da Gestão Operacional (`/api/gestao/...`), conforme `docs/gestao-api.md`. */
 import api, { mensagemErro } from '../../../services/api';
 import type {
-  Atividade, AtividadeIn, Balancete, Calendario, CalendarioIn, Certificado, CertificadoIn, Conclusao, ContaBalancete, Contexto, Escopo, Intimacao,
-  DiaNaoUtilIn, IntimacaoIn, MarcaBalanceteIn, Obrigacao, ObrigacaoIn, PrazoBalancete, PrazoBalanceteIn, Processo, ProcessoIn, Registros,
-  RegrasBalancete, ResponsavelBalancete, ResponsavelBalanceteIn, ResumoBalancete, SituacaoIntimacao, SituacaoProcesso,
+  Atividade, AtividadeIn, Balancete, Calendario, CalendarioIn, Certificado, CertificadoIn, Conclusao, ContaBalancete, Contexto, EmpresaGestao,
+  EmpresaIn, Escopo, Intimacao, DiaNaoUtilIn, IntimacaoIn, MarcaBalanceteIn, Obrigacao, ObrigacaoIn, PrazoBalancete, PrazoBalanceteIn, Processo,
+  ProcessoIn, Registros, RegrasBalancete, ResponsavelBalancete, ResponsavelBalanceteIn, ResumoBalancete, SituacaoIntimacao, SituacaoProcesso,
 } from '../core/tipos';
 
 export { mensagemErro };
@@ -49,6 +49,12 @@ export const gestaoApi = {
   gravarIntimacao: (id: number | null, b: IntimacaoIn) =>
     desembrulhar<Intimacao>(id ? api.put(`${B}/intimacoes/${id}`, b) : api.post(`${B}/intimacoes`, b)),
   excluir: (cadastro: Cadastro, id: number) => desembrulhar<null>(api.delete(`${B}/${cadastro}/${id}`)),
+
+  // Cadastro de empresas (grupo Focco + avulsas), com regime tributário
+  empresas: () => desembrulhar<EmpresaGestao[]>(api.get(`${B}/empresas`)),
+  gravarEmpresa: (id: number | null, b: EmpresaIn) =>
+    desembrulhar<EmpresaGestao>(id ? api.put(`${B}/empresas/${id}`, b) : api.post(`${B}/empresas`, b)),
+  excluirEmpresa: (id: number) => desembrulhar<null>(api.delete(`${B}/empresas/${id}`)),
 
   // Fechamento do balancete
   balancete: (empresa: string, competencia: string, escopo: Escopo) =>

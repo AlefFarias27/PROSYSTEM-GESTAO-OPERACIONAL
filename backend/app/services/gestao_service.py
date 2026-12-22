@@ -14,8 +14,7 @@ Recorrência: ao concluir, grava o vencimento original, quando e quem concluiu, 
 pela periodicidade a partir do vencimento programado (não da data em que concluiu). O dia do primeiro
 vencimento é a âncora: o dia 31 vira 28/29/30 nos meses curtos e volta a 31 depois.
 """
-import calendar
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -34,7 +33,7 @@ from app.schemas_gestao import (
 )
 from app.services import acesso_service, focco_service
 from app.services.acesso_telas import TELA_CADASTROS
-MESES = {"Mensal": 1, "Bimestral": 2, "Trimestral": 3, "Semestral": 6, "Anual": 12}
+from app.services.vencimento_service import avancar, programado  # relocado — ver docstring de vencimento_service
 
 
 class NaoEncontrado(LookupError):
@@ -53,25 +52,6 @@ def login(u: SessionUser) -> str:
 def eh_gestor(db: Session, u: SessionUser) -> bool:
     p = acesso_service.permissoes(db, u)
     return p.admin or p.pode((TELA_CADASTROS,), "editar")
-
-
-def avancar(data: str, periodicidade: str, ancora: int) -> str:
-    """Próximo vencimento depois de `data` pela periodicidade; nos meses, o dia volta à âncora quando cabe."""
-    d = date.fromisoformat(data)
-    if periodicidade == "Semanal":
-        return (d + timedelta(days=7)).isoformat()
-    total = d.year * 12 + (d.month - 1) + MESES[periodicidade]
-    ano, mes = divmod(total, 12)
-    mes += 1
-    return date(ano, mes, min(ancora, calendar.monthrange(ano, mes)[1])).isoformat()
-
-
-def programado(primeiro: str, periodicidade: str, concluidas: int) -> str:
-    """Vencimento em aberto depois de `concluidas` ocorrências desde o primeiro vencimento."""
-    v, ancora = primeiro, date.fromisoformat(primeiro).day
-    for _ in range(concluidas):
-        v = avancar(v, periodicidade, ancora)
-    return v
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -95,12 +75,13 @@ def empresas_focco() -> list[EmpresaGestao]:
 
 
 def contexto(db: Session, u: SessionUser) -> Contexto:
+    from app.services import gestao_empresas_service as emp_svc
     aviso = ""
     try:
-        lista = empresas_focco()
+        empresas_focco()
     except FonteFoccoError as exc:
-        lista, aviso = [], f"Empresas do Focco indisponíveis agora ({exc}). Os registros continuam acessíveis."
-    return Contexto(usuario=login(u), gestor=eh_gestor(db, u), usuarios=usuarios(db), empresas=list(lista), aviso=aviso)
+        aviso = f"Empresas do Focco indisponíveis agora ({exc}). Os registros continuam acessíveis."
+    return Contexto(usuario=login(u), gestor=eh_gestor(db, u), usuarios=usuarios(db), empresas=emp_svc.listar(db), aviso=aviso)
 
 
 # ---------------------------------------------------------------- saída ----
@@ -198,10 +179,14 @@ def conclusoes(db: Session, u: SessionUser, aid: int) -> list[Conclusao]:
 
 def concluir(db: Session, u: SessionUser, aid: int, body: ConclusaoIn) -> Atividade:
     a = _visivel(db, GestaoAtividade, aid, u)
-    db.add(GestaoConclusao(atividade_id=a.id, vencimento=a.proximo_vencimento, concluido_em=datetime.now(timezone.utc),
+    vencimento_concluido = a.proximo_vencimento
+    db.add(GestaoConclusao(atividade_id=a.id, vencimento=vencimento_concluido, concluido_em=datetime.now(timezone.utc),
                            concluido_por=login(u), obs=body.obs))
     a.proximo_vencimento = avancar(a.proximo_vencimento, a.periodicidade, a.dia_ancora)
     db.commit()
+    # Vínculo com o Planejamento de Atividades (Fase 3) — nunca falha a conclusão em si, ver docstring do módulo.
+    from app.services import gestao_sync_service
+    gestao_sync_service.sincronizar(db, "atividade_fiscal", str(a.id), vencimento_concluido[:7], "concluida")
     return atividade_out(db, a)
 
 
@@ -212,9 +197,12 @@ def desfazer(db: Session, u: SessionUser, aid: int) -> Atividade:
                         .order_by(GestaoConclusao.id.desc()).limit(1)).scalar_one_or_none()
     if ultima is None:
         raise RegraGestao("Esta atividade ainda não tem conclusão para desfazer.")
+    vencimento_desfeito = ultima.vencimento
     a.proximo_vencimento = ultima.vencimento
     db.delete(ultima)
     db.commit()
+    from app.services import gestao_sync_service
+    gestao_sync_service.sincronizar(db, "atividade_fiscal", str(a.id), vencimento_desfeito[:7], "pendente")
     return atividade_out(db, a)
 
 
@@ -222,6 +210,8 @@ def acompanhar_processo(db: Session, u: SessionUser, pid: int, body: Acompanhame
     p = _visivel(db, GestaoProcesso, pid, u)
     p.situacao, p.prazo, p.obs, p.alterado_por = body.situacao, body.prazo, body.obs, login(u)
     db.commit()
+    from app.services import gestao_sync_service
+    gestao_sync_service.sincronizar(db, "processo_tramita", str(p.id), "", p.situacao)
     return _proc(p)
 
 
@@ -229,6 +219,8 @@ def acompanhar_intimacao(db: Session, u: SessionUser, iid: int, body: Acompanham
     i = _visivel(db, GestaoIntimacao, iid, u)
     i.situacao, i.obs, i.alterado_por = body.situacao, body.obs, login(u)
     db.commit()
+    from app.services import gestao_sync_service
+    gestao_sync_service.sincronizar(db, "intimacao", str(i.id), "", i.situacao)
     return _intim(i)
 
 
@@ -240,11 +232,9 @@ def responsavel_ativo(db: Session, username: str) -> str:
     return alvo
 
 
-def _nome_empresa(chave: str, atual: str = "") -> str:
-    try:
-        return next((e.nome for e in empresas_focco() if e.chave == chave), atual or f"Empresa {chave}")
-    except FonteFoccoError:
-        return atual or f"Empresa {chave}"
+def _nome_empresa(db: Session, chave: str, atual: str = "") -> str:
+    from app.services import gestao_empresas_service as emp_svc
+    return next((e.nome for e in emp_svc.listar(db) if e.chave == chave), atual or f"Empresa {chave}")
 
 
 def _obter(db: Session, model, rid: int):
@@ -276,7 +266,7 @@ def excluir_obrigacao(db: Session, oid: int) -> None:
 
 def gravar_certificado(db: Session, cid: int | None, body: CertificadoIn, usuario: str) -> Certificado:
     c = _obter(db, GestaoCertificado, cid) if cid else GestaoCertificado()
-    c.empresa_nome = _nome_empresa(body.empresa, c.empresa_nome if c.empresa == body.empresa else "")
+    c.empresa_nome = _nome_empresa(db, body.empresa, c.empresa_nome if c.empresa == body.empresa else "")
     c.empresa, c.nome, c.tipo, c.validade, c.obs = body.empresa, body.nome, body.tipo, body.validade, body.obs
     c.responsavel, c.alterado_por = responsavel_ativo(db, body.responsavel), usuario
     if not cid:
@@ -290,7 +280,7 @@ def gravar_atividade(db: Session, aid: int | None, body: AtividadeIn, usuario: s
     if db.get(GestaoObrigacao, body.obrigacaoId) is None:
         raise RegraGestao("Obrigação não encontrada no cadastro.")
     feitas = len(_conclusoes_de(db, [aid]).get(aid, [])) if aid else 0
-    a.empresa_nome = _nome_empresa(body.empresa, a.empresa_nome if a.empresa == body.empresa else "")
+    a.empresa_nome = _nome_empresa(db, body.empresa, a.empresa_nome if a.empresa == body.empresa else "")
     a.empresa, a.descricao, a.obrigacao_id = body.empresa, body.descricao, body.obrigacaoId
     a.responsavel, a.periodicidade, a.obs, a.alterado_por = responsavel_ativo(db, body.responsavel), body.periodicidade, body.obs, usuario
     # Primeiro vencimento e periodicidade definem a agenda: o próximo é o primeiro avançado pelas conclusões feitas.
@@ -304,7 +294,7 @@ def gravar_atividade(db: Session, aid: int | None, body: AtividadeIn, usuario: s
 
 def gravar_processo(db: Session, pid: int | None, body: ProcessoIn, usuario: str) -> Processo:
     p = _obter(db, GestaoProcesso, pid) if pid else GestaoProcesso()
-    p.empresa_nome = _nome_empresa(body.empresa, p.empresa_nome if p.empresa == body.empresa else "")
+    p.empresa_nome = _nome_empresa(db, body.empresa, p.empresa_nome if p.empresa == body.empresa else "")
     p.empresa, p.numero, p.assunto, p.prazo, p.situacao, p.obs = body.empresa, body.numero, body.assunto, body.prazo, body.situacao, body.obs
     p.responsavel, p.alterado_por = responsavel_ativo(db, body.responsavel), usuario
     if not pid:
@@ -317,7 +307,7 @@ def gravar_intimacao(db: Session, iid: int | None, body: IntimacaoIn, usuario: s
     if body.prazo < body.ciencia:
         raise RegraGestao("O prazo de resposta não pode ser anterior à data da ciência.")
     i = _obter(db, GestaoIntimacao, iid) if iid else GestaoIntimacao()
-    i.empresa_nome = _nome_empresa(body.empresa, i.empresa_nome if i.empresa == body.empresa else "")
+    i.empresa_nome = _nome_empresa(db, body.empresa, i.empresa_nome if i.empresa == body.empresa else "")
     i.empresa, i.orgao, i.numero, i.assunto, i.ciencia, i.prazo = body.empresa, body.orgao, body.numero, body.assunto, body.ciencia, body.prazo
     i.situacao, i.obs, i.responsavel, i.alterado_por = body.situacao, body.obs, responsavel_ativo(db, body.responsavel), usuario
     if not iid:

@@ -5,8 +5,9 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Save, Trash2 } from 'lucide-react';
-import { Modal, useToast } from '../../../components/ui';
+import { ComboBox, Modal, useToast } from '../../../components/ui';
 import { useGestao } from '../GestaoContext';
+import { useListaCombo } from '../hooks/useListaCombo';
 import {
   ESFERAS, PERIODICIDADES, SITUACOES_INTIMACAO, SITUACOES_PROCESSO, TIPOS_CERTIFICADO, type Atividade, type Certificado,
   type Esfera, type Intimacao, type Obrigacao, type Periodicidade, type Processo, type SituacaoIntimacao,
@@ -62,6 +63,7 @@ export default function FormularioModal({ alvo, onFechar }: { alvo: Alvo; onFech
   const [salvando, setSalvando] = useState(false);
   const item = alvo.item;
   const set = (campo: string, valor: string) => setV((x) => ({ ...x, [campo]: valor }));
+  const orgaos = useListaCombo('orgao');
 
   const empresas = contexto?.empresas ?? [];
   const empresaGravada = item && 'empresa' in item && !empresas.some((e) => e.chave === item.empresa) ? item : null;
@@ -131,6 +133,9 @@ export default function FormularioModal({ alvo, onFechar }: { alvo: Alvo; onFech
       {empresaGravada && <option value={empresaGravada.empresa}>{empresaGravada.empresaNome || `Empresa ${empresaGravada.empresa}`}</option>}
       {empresas.map((e) => <option key={e.chave} value={e.chave}>{e.nome} · {e.cnpj}</option>)}
     </select>);
+  const orgao = () => campo('orgao', 'Órgão * (ex.: SEFAZ, Receita Federal)',
+    <ComboBox id="go-f-orgao" valor={v.orgao} onChange={(valor) => set('orgao', valor)}
+      opcoes={orgaos.itens} onCriar={orgaos.criar} onInativar={orgaos.inativar} onReativar={orgaos.reativar} />);
   const responsavel = () => campo('responsavel', 'Responsável *',
     <select id="go-f-responsavel" className="select" value={v.responsavel} onChange={(e) => set('responsavel', e.target.value)}>
       <option value="">Selecione</option>
@@ -201,7 +206,7 @@ export default function FormularioModal({ alvo, onFechar }: { alvo: Alvo; onFech
         {alvo.tipo === 'intimacao' && (
           <>
             {empresa()}
-            {texto('orgao', 'Órgão * (ex.: SEFAZ, Receita Federal)', 120)}
+            {orgao()}
             {texto('numero', 'Número da intimação *', 80)}
             {campo('assunto', 'Assunto *', <input id="go-f-assunto" className="input" value={v.assunto} maxLength={2000} onChange={(e) => set('assunto', e.target.value)} />, 'go-largo')}
             {data('ciencia', 'Data da ciência *')}

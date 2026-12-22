@@ -1,0 +1,114 @@
+/** Chamadas à API do Catálogo de Atividades, Perfis de Empresa e Exceções (`/api/gestao/...`). */
+import api from '../../../services/api';
+import type { Escopo } from '../core/tipos';
+import { mensagemErro } from './gestaoApi';
+import type {
+  AjusteItemIn, AtivModelo, AtivModeloIn, DecisaoPerfilIn, DependenciaOcorrenciaIn, EmpresaExcecao, EmpresaExcecaoIn,
+  EmpresaPerfil, EmpresaPerfilIn, EvidenciaIn, Indicadores, MapeamentoLegado, MapeamentoLegadoIn, Ocorrencia, Perfil,
+  PerfilAtividade, PerfilAtividadeIn, PerfilIn, PlanejamentoItem, PlanejamentoMensal, PreVisualizacaoOcorrencia,
+  ReconciliarOut, RevisaoIn, TransicaoStatusIn, VinculoLegado,
+} from '../core/tiposPlanejamento';
+
+export { mensagemErro };
+
+interface Envelope<T> { success: boolean; data: T; error?: string | null }
+
+async function desembrulhar<T>(p: Promise<{ data: Envelope<T> }>): Promise<T> {
+  let r: { data: Envelope<T> };
+  try {
+    r = await p;
+  } catch (e) {
+    throw new Error(mensagemErro(e), { cause: e });
+  }
+  if (!r.data || typeof r.data !== 'object' || !('success' in r.data)) throw new Error('Resposta inesperada da API.');
+  if (!r.data.success) throw new Error(r.data.error || 'Falha na API.');
+  return r.data.data;
+}
+
+const B = '/api/gestao';
+
+export const catalogoApi = {
+  modelos: () => desembrulhar<AtivModelo[]>(api.get(`${B}/atividades-modelo`)),
+  gravarModelo: (id: number | null, b: AtivModeloIn) =>
+    desembrulhar<AtivModelo>(id ? api.put(`${B}/atividades-modelo/${id}`, b) : api.post(`${B}/atividades-modelo`, b)),
+  excluirModelo: (id: number) => desembrulhar<null>(api.delete(`${B}/atividades-modelo/${id}`)),
+  preVisualizar: (modeloId: number, empresa: string, competencia: string) =>
+    desembrulhar<PreVisualizacaoOcorrencia>(api.get(`${B}/atividades-modelo/${modeloId}/pre-visualizar`, { params: { empresa, competencia } })),
+
+  perfis: () => desembrulhar<Perfil[]>(api.get(`${B}/perfis`)),
+  gravarPerfil: (id: number | null, b: PerfilIn) =>
+    desembrulhar<Perfil>(id ? api.put(`${B}/perfis/${id}`, b) : api.post(`${B}/perfis`, b)),
+  excluirPerfil: (id: number) => desembrulhar<null>(api.delete(`${B}/perfis/${id}`)),
+
+  perfilAtividades: (perfilId: number) => desembrulhar<PerfilAtividade[]>(api.get(`${B}/perfis/${perfilId}/atividades`)),
+  gravarPerfilAtividade: (perfilId: number, b: PerfilAtividadeIn) =>
+    desembrulhar<PerfilAtividade[]>(api.put(`${B}/perfis/${perfilId}/atividades`, b)),
+  excluirPerfilAtividade: (perfilId: number, id: number) =>
+    desembrulhar<PerfilAtividade[]>(api.delete(`${B}/perfis/${perfilId}/atividades/${id}`)),
+
+  empresaPerfis: (empresa: string) => desembrulhar<EmpresaPerfil[]>(api.get(`${B}/empresas/${empresa}/perfis`)),
+  gravarEmpresaPerfil: (empresa: string, b: EmpresaPerfilIn) =>
+    desembrulhar<EmpresaPerfil[]>(api.put(`${B}/empresas/${empresa}/perfis`, b)),
+  excluirEmpresaPerfil: (empresa: string, id: number) =>
+    desembrulhar<EmpresaPerfil[]>(api.delete(`${B}/empresas/${empresa}/perfis/${id}`)),
+  perfisPendentes: () => desembrulhar<EmpresaPerfil[]>(api.get(`${B}/perfis/pendencias`)),
+  decidirPendencia: (empresa: string, id: number, b: DecisaoPerfilIn) =>
+    desembrulhar<EmpresaPerfil[]>(api.put(`${B}/empresas/${empresa}/perfis/${id}/decisao`, b)),
+
+  empresaExcecoes: (empresa: string) => desembrulhar<EmpresaExcecao[]>(api.get(`${B}/empresas/${empresa}/excecoes`)),
+  gravarEmpresaExcecao: (empresa: string, b: EmpresaExcecaoIn) =>
+    desembrulhar<EmpresaExcecao[]>(api.put(`${B}/empresas/${empresa}/excecoes`, b)),
+  excluirEmpresaExcecao: (empresa: string, id: number) =>
+    desembrulhar<EmpresaExcecao[]>(api.delete(`${B}/empresas/${empresa}/excecoes/${id}`)),
+};
+
+const PL = `${B}/planejamento`;
+
+export const planejamentoApi = {
+  gerar: (competencia: string) => desembrulhar<PlanejamentoMensal>(api.post(`${PL}/gerar`, null, { params: { competencia } })),
+  obter: (competencia: string) => desembrulhar<PlanejamentoMensal>(api.get(`${PL}/${competencia}`)),
+  itens: (competencia: string) => desembrulhar<PlanejamentoItem[]>(api.get(`${PL}/${competencia}/itens`)),
+  ajustarItem: (competencia: string, itemId: number, b: AjusteItemIn) =>
+    desembrulhar<PlanejamentoItem>(api.put(`${PL}/${competencia}/itens/${itemId}`, b)),
+  submeter: (competencia: string) => desembrulhar<PlanejamentoMensal>(api.post(`${PL}/${competencia}/submeter`)),
+  aprovar: (competencia: string, observacao: string) =>
+    desembrulhar<PlanejamentoMensal>(api.post(`${PL}/${competencia}/aprovar`, { observacao })),
+  devolver: (competencia: string, motivo: string) =>
+    desembrulhar<PlanejamentoMensal>(api.post(`${PL}/${competencia}/devolver`, { motivo })),
+  liberar: (competencia: string) => desembrulhar<PlanejamentoMensal>(api.post(`${PL}/${competencia}/liberar`)),
+  versaoComplementar: (competencia: string, motivo: string) =>
+    desembrulhar<PlanejamentoMensal>(api.post(`${PL}/${competencia}/versao-complementar`, { motivo })),
+};
+
+const OC = `${B}/ocorrencias`;
+
+export const ocorrenciasApi = {
+  listar: (escopo: Escopo) => desembrulhar<Ocorrencia[]>(api.get(OC, { params: { escopo } })),
+  obter: (id: number) => desembrulhar<Ocorrencia>(api.get(`${OC}/${id}`)),
+  transicionarStatus: (id: number, b: TransicaoStatusIn) => desembrulhar<Ocorrencia>(api.put(`${OC}/${id}/status`, b)),
+  marcarChecklist: (id: number, itemId: number, concluido: boolean) =>
+    desembrulhar<Ocorrencia>(api.put(`${OC}/${id}/checklist/${itemId}`, null, { params: { concluido } })),
+  iniciarChecklist: (id: number, itemId: number) =>
+    desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/checklist/${itemId}/iniciar`)),
+  anexarEvidencia: (id: number, b: EvidenciaIn) => desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/evidencias`, b)),
+  revisar: (id: number, b: RevisaoIn) => desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/revisao`, b)),
+  gravarDependencia: (id: number, b: DependenciaOcorrenciaIn) => desembrulhar<Ocorrencia>(api.put(`${OC}/${id}/dependencias`, b)),
+  excluirDependencia: (id: number, depId: number) => desembrulhar<Ocorrencia>(api.delete(`${OC}/${id}/dependencias/${depId}`)),
+};
+
+const VI = `${B}/vinculos`;
+
+export const vinculosApi = {
+  mapeamentos: (empresa: string) => desembrulhar<MapeamentoLegado[]>(api.get(`${VI}/mapeamento`, { params: { empresa } })),
+  gravarMapeamento: (empresa: string, b: MapeamentoLegadoIn) =>
+    desembrulhar<MapeamentoLegado[]>(api.put(`${VI}/mapeamento`, b, { params: { empresa } })),
+  excluirMapeamento: (empresa: string, id: number) =>
+    desembrulhar<MapeamentoLegado[]>(api.delete(`${VI}/mapeamento/${id}`, { params: { empresa } })),
+  vinculos: (empresa?: string) => desembrulhar<VinculoLegado[]>(api.get(VI, { params: empresa ? { empresa } : {} })),
+  reconciliar: (empresa?: string) => desembrulhar<ReconciliarOut>(api.post(`${VI}/reconciliar`, null, { params: empresa ? { empresa } : {} })),
+};
+
+export const indicadoresApi = {
+  obter: (mesExecucao: string, escopo: Escopo, competencia?: string, empresa?: string) =>
+    desembrulhar<Indicadores>(api.get(`${B}/indicadores`, { params: { mesExecucao, escopo, competencia, empresa } })),
+};

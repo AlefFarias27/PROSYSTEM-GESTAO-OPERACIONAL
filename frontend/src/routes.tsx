@@ -7,8 +7,9 @@ import Layout from './components/layout/Layout';
 import { InicioUtilitario } from './components/layout/AbasUtilitario';
 import { REDIRECIONAMENTOS, UTILITARIOS } from './components/layout/utilitarios';
 import {
-  GestaoAtividadesPage, GestaoBalancetePage, GestaoCadastrosPage, GestaoCalendarioPage, GestaoCertificadosPage, GestaoIntimacoesPage,
-  GestaoProcessosPage, GestaoVisaoGeralPage,
+  GestaoAtividadesPage, GestaoBalancetePage, GestaoCadastrosPage, GestaoCalendarioPage, GestaoCatalogoPage,
+  GestaoCertificadosPage, GestaoIntimacoesPage, GestaoOcorrenciasPage, GestaoPerfisPage, GestaoPlanejamentoPage,
+  GestaoProcessosPage, GestaoVinculosPage, GestaoVisaoGeralPage,
 } from './modules/gestao';
 import { AcessoPage } from './modules/acesso';
 
@@ -49,11 +50,16 @@ export default function AppRoutes() {
           <Route path="/gestao/fiscais" element={<GestaoAtividadesPage />} />
           <Route path="/gestao/tramita" element={<GestaoProcessosPage />} />
           <Route path="/gestao/intimacoes" element={<GestaoIntimacoesPage />} />
+          <Route path="/gestao/ocorrencias" element={<GestaoOcorrenciasPage />} />
           {/* Utilitários: /utilitarios/<módulo> abre na primeira aba permitida. */}
           <Route path="/utilitarios" element={<Navigate to="/utilitarios/gestao" replace />} />
           {UTILITARIOS.map((u) => <Route key={u.id} path={`/${u.id}`} element={<InicioUtilitario id={u.id} />} />)}
           <Route path="/utilitarios/gestao/cadastros" element={<GestaoCadastrosPage />} />
           <Route path="/utilitarios/gestao/calendario" element={<GestaoCalendarioPage />} />
+          <Route path="/utilitarios/gestao/catalogo" element={<GestaoCatalogoPage />} />
+          <Route path="/utilitarios/gestao/perfis" element={<GestaoPerfisPage />} />
+          <Route path="/utilitarios/gestao/vinculos" element={<GestaoVinculosPage />} />
+          <Route path="/utilitarios/gestao/planejamento" element={<GestaoPlanejamentoPage />} />
           {REDIRECIONAMENTOS.map(([antiga, nova]) => <Route key={antiga} path={`/${antiga}`} element={<Navigate to={`/${nova}`} replace />} />)}
           <Route path="/acesso" element={<AcessoPage />} />
           <Route path="/sem-acesso" element={null} />

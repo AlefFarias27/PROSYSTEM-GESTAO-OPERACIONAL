@@ -304,6 +304,16 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 14
 .dd-opt:hover { background: var(--surface2); }
 .dd-meta { padding: 6px 10px; font-size: 9.5px; color: var(--faint); border-top: 1px solid var(--line2); }
 
+/* Combobox (seleção única, busca e criação inline) — reaproveita .dd/.dd-panel/.dd-list/.dd-opt. */
+.combo { width: 100%; }
+.combo-panel { width: 100%; top: 100%; margin-top: 4px; }
+.combo-opt { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px; cursor: default; }
+.combo-opt-valor { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 6px 8px; font: inherit; color: inherit; cursor: pointer; border-radius: 7px; }
+.combo-opt-valor:hover { background: var(--surface2); }
+.combo-opt.on .combo-opt-valor { font-weight: 600; color: var(--accent2); }
+.combo-criar { width: 100%; display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: none; border: 0; text-align: left; color: var(--accent2); font-weight: 600; font-size: 11px; cursor: pointer; border-radius: 7px; }
+.combo-criar:hover { background: var(--surface2); }
+
 /* ------------------------------------------------ 8. Tabelas */
 .twrap { overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .twrap.tall { max-height: 68vh; }

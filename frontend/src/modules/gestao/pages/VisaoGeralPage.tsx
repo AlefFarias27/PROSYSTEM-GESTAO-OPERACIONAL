@@ -8,16 +8,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useGestao } from '../GestaoContext';
 import { Carregando, Prazo, SituacaoTag } from '../components/Comuns';
+import IndicadoresPainel from '../components/IndicadoresPainel';
 import { competenciaAnterior, competenciaBr } from '../core/balancete';
 import {
-  diasAte, situacaoAtividade, situacaoCertificado, situacaoIntimacao, situacaoProcesso, type Situacao,
+  diasAte, situacaoCertificado, situacaoIntimacao, situacaoProcesso, type Situacao,
 } from '../core/situacao';
 import type { ResumoBalancete } from '../core/tipos';
 import { gestaoApi } from '../services/gestaoApi';
 
-type Tipo = 'Balancete contábil' | 'Certificado digital' | 'Obrigação fiscal' | 'Processo Tramita' | 'Intimação fiscal';
+type Tipo = 'Balancete contábil' | 'Certificado digital' | 'Processo Tramita' | 'Intimação fiscal';
 const ROTA: Record<Tipo, string> = {
-  'Balancete contábil': '/gestao/contabeis', 'Certificado digital': '/gestao/certificados', 'Obrigação fiscal': '/gestao/fiscais',
+  'Balancete contábil': '/gestao/contabeis', 'Certificado digital': '/gestao/certificados',
   'Processo Tramita': '/gestao/tramita', 'Intimação fiscal': '/gestao/intimacoes',
 };
 
@@ -60,10 +61,6 @@ function Painel() {
     return [
       ...balancete,
       ...registros.certificados.map((c) => ({ chave: `c${c.id}`, tipo: 'Certificado digital' as Tipo, titulo: `${c.nome} (${c.tipo})`, empresa: c.empresa, empresaNome: c.empresaNome, responsavel: c.responsavel, prazo: c.validade, s: situacaoCertificado(c) })),
-      ...registros.atividades.map((a) => ({
-        chave: `a${a.id}`, tipo: 'Obrigação fiscal' as Tipo, titulo: a.obrigacaoNome ? `${a.obrigacaoNome} · ${a.descricao}` : a.descricao,
-        empresa: a.empresa, empresaNome: a.empresaNome, responsavel: a.responsavel, prazo: a.proximoVencimento, s: situacaoAtividade(a),
-      })),
       ...registros.processos.map((p) => ({ chave: `p${p.id}`, tipo: 'Processo Tramita' as Tipo, titulo: `${p.numero} · ${p.assunto}`, empresa: p.empresa, empresaNome: p.empresaNome, responsavel: p.responsavel, prazo: p.prazo, s: situacaoProcesso(p) })),
       ...registros.intimacoes.map((i) => ({ chave: `i${i.id}`, tipo: 'Intimação fiscal' as Tipo, titulo: `${i.orgao} ${i.numero} · ${i.assunto}`, empresa: i.empresa, empresaNome: i.empresaNome, responsavel: i.responsavel, prazo: i.prazo, s: situacaoIntimacao(i) })),
     ];
@@ -76,7 +73,6 @@ function Painel() {
   const em7 = abertos.filter((i) => { const n = diasAte(i.prazo) ?? 99; return n >= 0 && n <= 7; }).length;
   const conta = (t: Tipo) => doFiltro.filter((i) => i.tipo === t);
   const certAtencao = conta('Certificado digital').filter((i) => i.s.tom !== 'ok').length;
-  const fiscAtraso = conta('Obrigação fiscal').filter((i) => i.s.atrasado).length;
   const processosAbertos = [...conta('Processo Tramita'), ...conta('Intimação fiscal')].filter((i) => i.s.aberto).length;
   const bal = (resumo?.empresas ?? []).filter((e) => !empresa || e.empresa === empresa).flatMap((e) => e.porResponsavel)
     .filter((r) => (!responsavel || r.responsavel === responsavel) && (!tipo || tipo === 'Balancete contábil'));
@@ -99,7 +95,6 @@ function Painel() {
     ['Vencem em até 7 dias', em7, 'abertos', '', false],
     [`Balancete ${competenciaBr(competencia)}: contas em atraso`, balAtraso, `${balFeitas} de ${balTotal} contas concluídas`, '/gestao/contabeis', balAtraso > 0],
     ['Certificados vencidos ou a vencer', certAtencao, `de ${conta('Certificado digital').length} certificados`, '/gestao/certificados', certAtencao > 0],
-    ['Obrigações fiscais em atraso', fiscAtraso, `de ${conta('Obrigação fiscal').length} rotinas`, '/gestao/fiscais', fiscAtraso > 0],
     ['Processos e intimações em aberto', processosAbertos, 'Tramita e intimações', '/gestao/intimacoes', false],
   ];
 
@@ -189,6 +184,8 @@ function Painel() {
           </div>
         )}
       </div>
+
+      <IndicadoresPainel />
     </>
   );
 }

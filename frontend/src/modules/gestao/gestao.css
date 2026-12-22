@@ -70,6 +70,16 @@
 .go .go-prazo-geral { grid-template-columns: minmax(130px, 160px) minmax(170px, 210px) minmax(220px, 1fr) auto; align-items: end; }
 .go .go-pg-botao { display: flex; align-items: flex-end; }
 
+/* Catálogo de atividades / Perfis (Planejamento de Atividades): editor de regra de vencimento e checkbox inline. */
+.go-regra { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.go-regra-bloco { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface2, var(--surface)); }
+.go-regra-bloco .hint { margin-bottom: 6px; }
+.go-check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.go-check input { margin: 0; }
+
+/* Planejamento mensal: item com conflito de regra entre perfis, destacado na tabela (não só pela tag de cor). */
+.go .t tr.warn > td { background: var(--warnSoft, rgba(217, 164, 6, 0.08)); }
+
 @media (max-width: 1100px) {
   .go .go-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .go .go-duas { grid-template-columns: minmax(0, 1fr); }

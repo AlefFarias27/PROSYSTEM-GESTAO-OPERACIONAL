@@ -12,7 +12,7 @@ próprio deste sistema: `gestao_calendarios` / `gestao_calendario_dias`.
 """
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -21,6 +21,39 @@ from app.database import Base
 class _Auditoria:
     alterado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     alterado_por: Mapped[str] = mapped_column(String(255), default="", server_default="")
+
+
+class GestaoEmpresa(_Auditoria, Base):
+    """Cadastro central de empresas: as do grupo (espelhando o Focco, `origem='focco'`) e as de fora dele
+    cadastradas à mão (`origem='avulsa'`). `chave` é o mesmo código usado como `empresa` em toda a Gestão
+    Operacional (string solta, sem FK) — para `origem='focco'` é o código do Focco; para `origem='avulsa'` é
+    mintado numa faixa alta reservada (nunca colide com um código real do Focco, e continua passando nos
+    mesmos regex `^\\d{1,20}$` usados em todo o sistema). `regime_tributario` é cadastrado aqui manualmente
+    (Simples Nacional / Lucro Presumido / Lucro Real) e dirige a atribuição automática a um `GestaoPerfil`
+    marcado como o perfil daquele regime (`gestao_empresas_service.sincronizar_perfil_do_regime`)."""
+    __tablename__ = "gestao_empresas"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chave: Mapped[str] = mapped_column(String(20), unique=True)
+    origem: Mapped[str] = mapped_column(String(10))  # focco | avulsa
+    nome: Mapped[str] = mapped_column(String(255))
+    cnpj: Mapped[str] = mapped_column(String(18), default="", server_default="")
+    regime_tributario: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    obs: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
+class GestaoValorLista(_Auditoria, Base):
+    """Cadastro genérico de valores de combobox (busca + criar na hora): uma linha por `categoria` (ex.:
+    "departamento", "referencia_normativa", "orgao") + `valor`. Serve de sugestão para campos que continuam
+    sendo texto solto nos registros (sem FK) — excluir aqui só remove de verdade quem nunca foi usado; quem já
+    está em uso vira `ativo=False` (some das sugestões, preserva os registros antigos)."""
+    __tablename__ = "gestao_valores_lista"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    categoria: Mapped[str] = mapped_column(String(30))
+    valor: Mapped[str] = mapped_column(String(255))
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
 
 class GestaoObrigacao(_Auditoria, Base):
@@ -156,7 +189,11 @@ class GestaoBalSituacao(_Auditoria, Base):
 # ---------------------------------------------------------------- calendário de dias não úteis ----
 class GestaoCalendario(_Auditoria, Base):
     """Calendário de dias não úteis (sábados e domingos são automáticos). `inicio`/`fim` = competências em que
-    vale; o prazo geral do balancete escolhe um, ou usa o primeiro que cobre o mês."""
+    vale; o prazo geral do balancete escolhe um, ou usa o primeiro que cobre o mês.
+
+    `base_calendario_id`/`jurisdicao` (Planejamento de Atividades, Fase 1): permitem compor calendários em
+    camada (nacional → estadual → municipal) sem tabela nova — um calendário pode herdar os dias não úteis de
+    uma base e só acrescentar os seus. Nos calendários já existentes ficam `NULL`/`""`, sem nenhum efeito."""
     __tablename__ = "gestao_calendarios"
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
@@ -164,6 +201,8 @@ class GestaoCalendario(_Auditoria, Base):
     inicio: Mapped[str] = mapped_column(String(7), default="", server_default="")
     fim: Mapped[str] = mapped_column(String(7), default="", server_default="")
     descricao: Mapped[str] = mapped_column(Text, default="", server_default="")
+    base_calendario_id: Mapped[str | None] = mapped_column(ForeignKey("gestao_calendarios.id"), nullable=True)
+    jurisdicao: Mapped[str] = mapped_column(String(30), default="", server_default="")
 
 
 class GestaoCalendarioDia(Base):

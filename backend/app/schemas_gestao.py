@@ -46,6 +46,8 @@ TipoCertificado = Literal["A1", "A3", "Outro"]
 Periodicidade = Literal["Semanal", "Mensal", "Bimestral", "Trimestral", "Semestral", "Anual"]
 SituacaoProcesso = Literal["Em andamento", "Aguardando retorno", "Concluído", "Arquivado"]
 SituacaoIntimacao = Literal["Em análise", "Em atendimento", "Respondida", "Arquivada"]
+RegimeTributario = Literal["Simples Nacional", "Lucro Presumido", "Lucro Real"]
+OrigemEmpresa = Literal["focco", "avulsa"]
 
 
 class _Entrada(BaseModel):
@@ -59,14 +61,31 @@ class UsuarioGestao(BaseModel):
 
 
 class EmpresaGestao(BaseModel):
-    """Empresa do Focco: matriz + filiais pela raiz do CNPJ (`chave` = código da matriz, `empresas` = os códigos)."""
+    """Empresa do grupo (Focco) ou avulsa (cadastrada à mão), cadastro central em `gestao_empresas`. Para
+    `origem='focco'`: matriz + filiais pela raiz do CNPJ (`chave` = código da matriz, `empresas` = os códigos).
+    Para `origem='avulsa'`: `empresas` fica vazio. Os campos novos (`id`, `origem`, `regimeTributario`, `ativo`)
+    têm default porque `focco_service.empresas()` ainda monta este mesmo schema só com chave/nome/cnpj/empresas
+    (leitura direta do Oracle, sem cadastro local)."""
+    id: int = 0
     chave: str
     nome: str
     cnpj: str
     empresas: list[int]
+    origem: OrigemEmpresa = "focco"
+    regimeTributario: RegimeTributario | None = None
+    ativo: bool = True
+    obs: str = ""
 
 
 EmpresaFocco = EmpresaGestao
+
+
+class EmpresaIn(_Entrada):
+    nome: Obrigatorio
+    cnpj: Texto = ""
+    regimeTributario: RegimeTributario | None = None
+    ativo: bool = True
+    obs: TextoLongo = ""
 
 
 class EmpresaConta(BaseModel):

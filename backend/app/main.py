@@ -15,7 +15,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
 
 from app.config import settings
-from app.routers import acesso, auth, gestao, gestao_balancete, gestao_calendario
+from app.routers import (
+    acesso, auth, gestao, gestao_balancete, gestao_calendario, gestao_catalogo, gestao_indicadores, gestao_listas,
+    gestao_ocorrencias, gestao_planejamento, gestao_vinculos,
+)
 from app.routers.permissao import exigir_permissao
 from app.security.gate import SessionGuardMiddleware
 from app.sso.router import router as sso_router
@@ -69,6 +72,12 @@ app.include_router(acesso.router, dependencies=_PERMISSAO)  # /api/acesso/* (Cen
 app.include_router(gestao.router, dependencies=_PERMISSAO)  # /api/gestao/* (registros e cadastros)
 app.include_router(gestao_balancete.router, dependencies=_PERMISSAO)  # /api/gestao/balancete/* (fechamento do balancete)
 app.include_router(gestao_calendario.router, dependencies=_PERMISSAO)  # /api/gestao/calendarios/* (dias não úteis)
+app.include_router(gestao_catalogo.router, dependencies=_PERMISSAO)  # /api/gestao/atividades-modelo|perfis|empresas/* (catálogo)
+app.include_router(gestao_listas.router, dependencies=_PERMISSAO)  # /api/gestao/listas/{categoria}/* (combobox com criação)
+app.include_router(gestao_planejamento.router, dependencies=_PERMISSAO)  # /api/gestao/planejamento/* (De Acordo mensal)
+app.include_router(gestao_ocorrencias.router, dependencies=_PERMISSAO)  # /api/gestao/ocorrencias/* (execução)
+app.include_router(gestao_vinculos.router, dependencies=_PERMISSAO)  # /api/gestao/vinculos/* (integração com o legado)
+app.include_router(gestao_indicadores.router, dependencies=_PERMISSAO)  # /api/gestao/indicadores (Fase 5)
 
 
 @app.on_event("startup")

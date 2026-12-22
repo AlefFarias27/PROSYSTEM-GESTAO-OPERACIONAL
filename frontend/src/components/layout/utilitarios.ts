@@ -4,7 +4,7 @@
  * (`backend/app/services/acesso_telas.py`). O item do módulo aparece no menu se a pessoa pode ver ao menos
  * uma aba, e abre na primeira que ela pode ver.
  */
-import { BadgeCheck, CalendarDays, ClipboardList, type LucideIcon } from 'lucide-react';
+import { BadgeCheck, CalendarCheck2, CalendarDays, ClipboardList, Link2, ListTree, UsersRound, type LucideIcon } from 'lucide-react';
 
 export interface AbaUtilitario {
   /** Rota sem a barra inicial. */
@@ -37,6 +37,15 @@ export const UTILITARIOS: Utilitario[] = [
         sub: 'empresas, fechamento do balancete, obrigações, certificados, atividades, processos e intimações' },
       { rota: 'utilitarios/gestao/calendario', tela: 'utilitarios/gestao/calendario', rotulo: 'Calendário', Icone: CalendarDays,
         sub: 'feriados e dias não úteis usados no prazo em dia útil do balancete' },
+      { rota: 'utilitarios/gestao/catalogo', tela: 'utilitarios/gestao/catalogo', rotulo: 'Catálogo de atividades', Icone: ListTree,
+        sub: 'atividade canônica, periodicidade, regra de prazo interno/legal, calendário e vínculo com o legado' },
+      { rota: 'utilitarios/gestao/perfis', tela: 'utilitarios/gestao/perfis', rotulo: 'Perfis de empresa', Icone: UsersRound,
+        sub: 'perfil reutilizável (ex.: Simples Nacional) com as atividades aplicáveis e suas sobrescritas' },
+      { rota: 'utilitarios/gestao/vinculos', tela: 'utilitarios/gestao/vinculos', rotulo: 'Vínculo com o legado', Icone: Link2,
+        sub: 'mapeamento empresa+atividade → registro legado e reconciliação dos vínculos já criados' },
+      { rota: 'utilitarios/gestao/planejamento', tela: 'gestao/planejamento', rotulo: 'Planejamento mensal', Icone: CalendarCheck2,
+        sub: 'prévia do mês a partir do catálogo e dos perfis, aprovação em lote (De Acordo) e liberação das atividades',
+        antiga: 'gestao/planejamento' },
     ],
   },
 ];

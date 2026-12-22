@@ -2,13 +2,31 @@
 
 export interface UsuarioGestao { username: string; nome: string }
 
+export type RegimeTributario = 'Simples Nacional' | 'Lucro Presumido' | 'Lucro Real';
+export const REGIMES_TRIBUTARIOS: RegimeTributario[] = ['Simples Nacional', 'Lucro Presumido', 'Lucro Real'];
+export type OrigemEmpresa = 'focco' | 'avulsa';
+
+/** Cadastro genérico de valores de lista (combobox com busca e criação inline). */
+export type CategoriaLista = 'departamento' | 'orgao' | 'referencia_normativa';
+export interface ValorLista { id: number; categoria: CategoriaLista; valor: string; ativo: boolean; alteradoEm: string | null; alteradoPor: string }
+export interface ValorListaIn { valor: string; ativo: boolean }
+
 export interface EmpresaGestao {
-  /** Código da matriz no Focco (matriz + filiais pela raiz do CNPJ). */
+  id: number;
+  /** Código da matriz no Focco (matriz + filiais pela raiz do CNPJ) ou, para uma avulsa, uma chave gerada. */
   chave: string;
   nome: string;
   cnpj: string;
+  /** Estabelecimentos do Focco (vazio para uma empresa avulsa). */
   empresas: number[];
+  origem: OrigemEmpresa;
+  regimeTributario: RegimeTributario | null;
+  ativo: boolean;
+  obs: string;
 }
+
+/** Nome/CNPJ só gravam para `origem: 'avulsa'` (o backend ignora para uma do Focco). */
+export interface EmpresaIn { nome: string; cnpj: string; regimeTributario: RegimeTributario | null; ativo: boolean; obs: string }
 
 export interface Contexto {
   usuario: string;

@@ -29,6 +29,7 @@ from app.schemas_gestao import (
     Balancete, CalendarioOpcao, ContaBalancete, MarcaBalanceteIn, PrazoBalancete, PrazoBalanceteIn, RegrasBalancete,
     ResponsavelBalancete, ResponsavelBalanceteIn, ResumoBalancete, ResumoEmpresa, ResumoResponsavel,
 )
+from app.services.vencimento_service import dia_util  # relocado — ver docstring de vencimento_service
 from app.services import focco_service
 from app.services import gestao_service as gs
 from app.services.gestao_service import NaoEncontrado, RegraGestao
@@ -83,19 +84,6 @@ def _nome_conta(conta: str, atual: str = "") -> str:
 def mes_seguinte(competencia: str) -> str:
     a, m = int(competencia[:4]), int(competencia[5:7])
     return f"{a + m // 12:04d}-{m % 12 + 1:02d}"
-
-
-def dia_util(mes: str, n: int, nao_uteis: set[str]) -> str:
-    """Nº dia útil do mês (segunda a sexta fora dos dias não úteis); pedido além do último, fica no último."""
-    d, ultimo, conta = date(int(mes[:4]), int(mes[5:7]), 1), "", 0
-    while d.month == int(mes[5:7]):
-        iso = d.isoformat()
-        if d.weekday() < 5 and iso not in nao_uteis:
-            conta, ultimo = conta + 1, iso
-            if conta == n:
-                return iso
-        d += timedelta(days=1)
-    return ultimo
 
 
 def _calendario(db: Session, escolhido: str, mes: str) -> tuple[str, set[str]]:
@@ -235,6 +223,9 @@ def marcar(db: Session, u: SessionUser, body: MarcaBalanceteIn, nos: list[No]) -
             db.add(m)
         m.situacao, m.obs, m.alterado_por, m.alterado_em = body.situacao, body.obs, eu, datetime.now(timezone.utc)
     db.commit()
+    # Vínculo com o Planejamento de Atividades (Fase 3) — nunca falha a marcação em si, ver docstring do módulo.
+    from app.services import gestao_sync_service
+    gestao_sync_service.sincronizar(db, "balancete", body.conta, body.competencia, body.situacao)
     return _folha(no, mes, resp, m)
 
 

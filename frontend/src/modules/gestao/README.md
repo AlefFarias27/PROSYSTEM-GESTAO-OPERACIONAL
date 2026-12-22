@@ -13,11 +13,14 @@ usuário. Contrato da API em `docs/gestao-api.md`.
 | `/gestao` | Visão geral: indicadores, prazos vencidos e dos próximos 30 dias de todos os tipos (o balancete do mês anterior entra uma linha por empresa e responsável); filtros empresa, tipo e, para o gestor, responsável; pendências por responsável quando o gestor vê todos |
 | `/gestao/contabeis` | Fechamento contábil: empresa e competência; a árvore mostra só os grupos, até o nível 4, e **dois cliques** num grupo abrem uma **janela** com as contas do nível 5 dele, onde se marca **OK / Em andamento / N/A** (clicar de novo volta a pendente) e a observação. O grupo fica OK sozinho quando tudo embaixo concluiu; resumo, progresso e atrasos por grupo |
 | `/gestao/certificados` | Validade e situação (vencido, a vencer até 30 dias, vigente) |
-| `/gestao/fiscais` | Rotinas por empresa e obrigação: concluir, histórico (desfazer a última), editar (gestor) |
 | `/gestao/tramita` | Processos: «Atualizar» situação, próximo prazo e observações |
 | `/gestao/intimacoes` | Intimações: «Atualizar» situação e observações (o prazo de resposta é do cadastro) |
-| `/utilitarios/gestao/cadastros` (menu Utilitários › Gestão Operacional › Cadastros) | Abas Empresas (do Focco), **Fechamento do balancete** (prazo geral em Nº dia útil do mês seguinte, com o calendário de dias não úteis; na árvore, «Definir» prazo e responsável de um grupo ou conta a partir de uma competência), Obrigações, Certificados, Atividades fiscais, Processos e Intimações |
+| `/utilitarios/gestao/cadastros` (menu Utilitários › Gestão Operacional › Cadastros) | Abas Empresas (do Focco, com acesso a Perfis e exceções por empresa), **Fechamento do balancete** (prazo geral em Nº dia útil do mês seguinte, com o calendário de dias não úteis; na árvore, «Definir» prazo e responsável de um grupo ou conta a partir de uma competência), Certificados, Processos e Intimações |
 | `/utilitarios/gestao/calendario` (menu Utilitários › Gestão Operacional › Calendário) | Feriados e dias não úteis por ano (incluir, tirar), novo calendário copiando outro; o prazo geral do balancete escolhe o calendário |
+
+Planejamento de Atividades (catálogo, perfis, vínculo com o legado, planejamento mensal e execução de ocorrências) —
+ver `PROJETO_GESTAO_ATIVIDADES.md`. Rotinas fiscais recorrentes (`/gestao/fiscais`, antigo cadastro de obrigações e
+atividades fiscais) migraram para lá; a tela antiga continua existindo só como histórico interno, sem item no menu.
 
 Gestor = quem **edita** a tela de Cadastros na Central de Acesso: vê todos os registros, alterna «Todos / Meus
 registros» na barra do topo (`GestaoAcoes`) e cadastra. Os demais veem só os registros (e as contas do balancete)

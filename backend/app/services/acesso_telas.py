@@ -20,6 +20,14 @@ TELAS: tuple[tuple[str, str, str], ...] = (
     # Utilitários: um item por módulo e cada utilitário é uma aba (frontend `utilitarios.ts`).
     ("utilitarios/gestao/cadastros", "Gestão Operacional › Cadastros", "Utilitários"),
     ("utilitarios/gestao/calendario", "Gestão Operacional › Calendário", "Utilitários"),
+    # Planejamento de Atividades (Fase 1): catálogo canônico de atividades e perfis de empresa.
+    ("utilitarios/gestao/catalogo", "Gestão Operacional › Catálogo de atividades", "Utilitários"),
+    ("utilitarios/gestao/perfis", "Gestão Operacional › Perfis de empresa", "Utilitários"),
+    ("utilitarios/gestao/vinculos", "Gestão Operacional › Vínculo com o legado", "Utilitários"),
+    # Id mantido (gestao/planejamento) para não invalidar permissões já concedidas: só a tela mudou de
+    # lugar no menu (agora é uma aba de Utilitários), o id da Central de Acesso continua o mesmo.
+    ("gestao/planejamento", "Gestão Operacional › Planejamento mensal (De Acordo)", "Utilitários"),
+    ("gestao/ocorrencias", "Atividades e ocorrências", "Gestão Operacional"),
     ("acesso", "Central de Acesso", "Administração"),
 )
 IDS_TELAS = frozenset(t[0] for t in TELAS)
@@ -31,6 +39,15 @@ _OPER = ("gestao", "gestao/certificados", "gestao/contabeis", "gestao/fiscais", 
 _GESTAO = _OPER + (TELA_CADASTROS, TELA_CALENDARIO)
 _CAD = (TELA_CADASTROS,)
 _CAL = (TELA_CALENDARIO,)
+# Catálogo/perfis do Planejamento de Atividades: quem edita qualquer uma das duas abas pode gravar na outra
+# (catálogo e perfis se referenciam o tempo todo — separar a permissão deixaria o cadastro inconsistente).
+_PLAN_CAD = ("utilitarios/gestao/catalogo", "utilitarios/gestao/perfis")
+_VINCULOS = ("utilitarios/gestao/vinculos",)
+
+
+def _telas_lista(params: Mapping[str, str]) -> tuple[str, ...]:
+    """Valores de lista (combobox): "orgao" é cadastro de Intimações; os demais são do Catálogo."""
+    return (TELA_CADASTROS,) if params.get("categoria") == "orgao" else _PLAN_CAD
 
 LIVRE: tuple[str, ...] = ()  # qualquer usuário logado
 
@@ -90,4 +107,64 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "DELETE /api/gestao/calendarios/{cid}": (_CAL, EDITAR),
     "PUT /api/gestao/calendarios/{cid}/dias": (_CAL, EDITAR),
     "DELETE /api/gestao/calendarios/{cid}/dias/{data}": (_CAL, EDITAR),
+    # Planejamento de Atividades (Fase 1): catálogo canônico, perfis de empresa e exceções pontuais.
+    "GET /api/gestao/atividades-modelo": (_PLAN_CAD, VER),
+    "POST /api/gestao/atividades-modelo": (_PLAN_CAD, EDITAR),
+    "PUT /api/gestao/atividades-modelo/{mid}": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/atividades-modelo/{mid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/atividades-modelo/{mid}/pre-visualizar": (_PLAN_CAD, VER),
+    "GET /api/gestao/perfis": (_PLAN_CAD, VER),
+    "POST /api/gestao/perfis": (_PLAN_CAD, EDITAR),
+    "PUT /api/gestao/perfis/{pid}": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/perfis/{pid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/perfis/{pid}/atividades": (_PLAN_CAD, VER),
+    "PUT /api/gestao/perfis/{pid}/atividades": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/perfis/{pid}/atividades/{rid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/perfis/pendencias": (_PLAN_CAD, VER),
+    "GET /api/gestao/empresas": (_GESTAO, VER),
+    "POST /api/gestao/empresas": (_CAD, EDITAR),
+    "PUT /api/gestao/empresas/{eid}": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{eid}": (_CAD, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/perfis": (_PLAN_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/perfis": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/perfis/{rid}": (_PLAN_CAD, EDITAR),
+    "PUT /api/gestao/empresas/{empresa}/perfis/{rid}/decisao": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/excecoes": (_PLAN_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/excecoes": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/excecoes/{rid}": (_PLAN_CAD, EDITAR),
+    # Cadastro genérico de valores de lista (combobox com busca e criação inline): "orgao" é de Intimações
+    # (Cadastros); "departamento"/"referencia_normativa" são do Catálogo — regra por parâmetro da rota.
+    "GET /api/gestao/listas/{categoria}": (_telas_lista, VER),
+    "POST /api/gestao/listas/{categoria}": (_telas_lista, EDITAR),
+    "PUT /api/gestao/listas/{categoria}/{vid}": (_telas_lista, EDITAR),
+    "DELETE /api/gestao/listas/{categoria}/{vid}": (_telas_lista, EDITAR),
+    # Planejamento mensal · De Acordo (Fase 2): uma única tela cobre elaborar, submeter, aprovar, devolver e liberar.
+    "POST /api/gestao/planejamento/gerar": (("gestao/planejamento",), EDITAR),
+    "GET /api/gestao/planejamento/{competencia}": (("gestao/planejamento",), VER),
+    "GET /api/gestao/planejamento/{competencia}/itens": (("gestao/planejamento",), VER),
+    "PUT /api/gestao/planejamento/{competencia}/itens/{iid}": (("gestao/planejamento",), EDITAR),
+    "POST /api/gestao/planejamento/{competencia}/submeter": (("gestao/planejamento",), EDITAR),
+    "POST /api/gestao/planejamento/{competencia}/aprovar": (("gestao/planejamento",), EDITAR),
+    "POST /api/gestao/planejamento/{competencia}/devolver": (("gestao/planejamento",), EDITAR),
+    "POST /api/gestao/planejamento/{competencia}/liberar": (("gestao/planejamento",), EDITAR),
+    "POST /api/gestao/planejamento/{competencia}/versao-complementar": (("gestao/planejamento",), EDITAR),
+    # Execução de ocorrências (Fase 4): leitura para quem vê a tela; mudança de status/checklist/evidência é do
+    # responsável (verificado no service) ou gestor; dependências e revisão são checadas também no service.
+    "GET /api/gestao/ocorrencias": (("gestao/ocorrencias",), VER),
+    "GET /api/gestao/ocorrencias/{oid}": (("gestao/ocorrencias",), VER),
+    "PUT /api/gestao/ocorrencias/{oid}/status": (("gestao/ocorrencias",), EDITAR),
+    "PUT /api/gestao/ocorrencias/{oid}/checklist/{item_id}": (("gestao/ocorrencias",), EDITAR),
+    "POST /api/gestao/ocorrencias/{oid}/checklist/{item_id}/iniciar": (("gestao/ocorrencias",), EDITAR),
+    "POST /api/gestao/ocorrencias/{oid}/evidencias": (("gestao/ocorrencias",), EDITAR),
+    "POST /api/gestao/ocorrencias/{oid}/revisao": (("gestao/ocorrencias",), EDITAR),
+    "PUT /api/gestao/ocorrencias/{oid}/dependencias": (("gestao/ocorrencias",), EDITAR),
+    "DELETE /api/gestao/ocorrencias/{oid}/dependencias/{dep_id}": (("gestao/ocorrencias",), EDITAR),
+    # Vínculo com o legado (Fase 3): mapeamento é configuração (gestor); reconciliar também.
+    "GET /api/gestao/vinculos/mapeamento": (_VINCULOS, VER),
+    "PUT /api/gestao/vinculos/mapeamento": (_VINCULOS, EDITAR),
+    "DELETE /api/gestao/vinculos/mapeamento/{mid}": (_VINCULOS, EDITAR),
+    "GET /api/gestao/vinculos": (_VINCULOS, VER),
+    "POST /api/gestao/vinculos/reconciliar": (_VINCULOS, EDITAR),
+    # Indicadores (Fase 5): reaproveita a tela "gestao" (Visão geral) já existente — sem tela nova.
+    "GET /api/gestao/indicadores": (("gestao",), VER),
 }

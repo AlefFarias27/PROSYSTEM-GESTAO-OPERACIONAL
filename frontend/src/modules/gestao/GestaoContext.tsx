@@ -19,6 +19,8 @@ interface Ctx {
   setEscopo: (e: Escopo) => void;
   /** Relê os registros (depois de gravar). */
   recarregar: () => Promise<void>;
+  /** Relê o contexto (depois de cadastrar/editar uma empresa — muda `contexto.empresas`). */
+  recarregarContexto: () => Promise<void>;
   nomeUsuario: (login: string) => string;
   /** Nome da empresa no Focco; sem Focco, o nome gravado no registro. */
   nomeEmpresa: (chave: string, gravado?: string) => string;
@@ -60,16 +62,24 @@ export function GestaoProvider({ children }: { children: ReactNode }) {
     }
   }, [escopo]);
 
+  const recarregarContexto = useCallback(async () => {
+    try {
+      setContexto(await gestaoApi.contexto());
+    } catch (e) {
+      setErro(mensagemErro(e));
+    }
+  }, []);
+
   const valor = useMemo<Ctx>(() => {
     const nomes = new Map((contexto?.usuarios ?? []).map((u) => [u.username, u.nome]));
     const empresas = new Map((contexto?.empresas ?? []).map((e) => [e.chave, e.nome]));
     return {
-      contexto, registros, erro, escopo, setEscopo, recarregar,
+      contexto, registros, erro, escopo, setEscopo, recarregar, recarregarContexto,
       nomeUsuario: (login) => nomes.get(login) ?? login ?? '—',
       nomeEmpresa: (chave, gravado) => empresas.get(chave) ?? (gravado || `Empresa ${chave}`),
       podeMexer: (responsavel) => !!contexto && (contexto.gestor || responsavel === contexto.usuario),
     };
-  }, [contexto, registros, erro, escopo, recarregar]);
+  }, [contexto, registros, erro, escopo, recarregar, recarregarContexto]);
 
   return <Contexto_.Provider value={valor}>{children}</Contexto_.Provider>;
 }

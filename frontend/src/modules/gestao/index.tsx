@@ -16,6 +16,11 @@ export { default as GestaoVisaoGeralPage } from './pages/VisaoGeralPage';
 export { default as GestaoCadastrosPage } from './pages/CadastrosPage';
 export { default as GestaoBalancetePage } from './pages/BalancetePage';
 export { default as GestaoCalendarioPage } from './pages/CalendarioPage';
+export { default as GestaoCatalogoPage } from './pages/CatalogoPage';
+export { default as GestaoPerfisPage } from './pages/PerfisPage';
+export { default as GestaoPlanejamentoPage } from './pages/PlanejamentoMensalPage';
+export { default as GestaoOcorrenciasPage } from './pages/OcorrenciasPage';
+export { default as GestaoVinculosPage } from './pages/VinculosPage';
 export {
   AtividadesPage as GestaoAtividadesPage, CertificadosPage as GestaoCertificadosPage, IntimacoesPage as GestaoIntimacoesPage,
   ProcessosPage as GestaoProcessosPage,
