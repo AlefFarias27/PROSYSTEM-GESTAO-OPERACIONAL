@@ -45,6 +45,15 @@ services:
       FOCCO_SERVICE_NAME: ${FOCCO_SERVICE_NAME:-}
       FOCCO_USERNAME: ${FOCCO_USERNAME:-}
       FOCCO_PASSWORD: ${FOCCO_PASSWORD:-}
+      # --- TopManager (só leitura): empresas do grupo fora do Focco. Valores vêm do .env. Vazio = fonte ignorada.
+      TOPMANAGER_HOST: ${TOPMANAGER_HOST:-}
+      TOPMANAGER_PORT: ${TOPMANAGER_PORT:-1433}
+      TOPMANAGER_DATABASE: ${TOPMANAGER_DATABASE:-}
+      TOPMANAGER_USERNAME: ${TOPMANAGER_USERNAME:-}
+      TOPMANAGER_PASSWORD: ${TOPMANAGER_PASSWORD:-}
+      TOPMANAGER_MOCK: ${TOPMANAGER_MOCK:-false}
+    volumes:
+      - gestao_anexos:/data/anexos      # arquivos de evidência (comprovação fiscal, Fase 6)
     ports:
       - "${BACKEND_PORT:-3000}:3000"   # opcional no padrão proxy; útil p/ debug/health
     depends_on:
@@ -68,6 +77,7 @@ services:
 
 volumes:
   pgdata:
+  gestao_anexos:
 
 networks:
   app-network:

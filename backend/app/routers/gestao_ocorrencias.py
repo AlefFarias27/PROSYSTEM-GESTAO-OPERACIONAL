@@ -6,20 +6,28 @@
   PUT  /api/gestao/ocorrencias/{id}/checklist/{item}   marca/desmarca um item do checklist
   POST /api/gestao/ocorrencias/{id}/checklist/{item}/iniciar  marca o início da etapa (idempotente)
   POST /api/gestao/ocorrencias/{id}/evidencias          anexa evidência (referência textual/link)
+  POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/anexos        anexa arquivo a uma evidência
+  GET  /api/gestao/ocorrencias/{id}/evidencias/{eid}/anexos/{aid}/arquivo  baixa o arquivo anexado
+  POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/validar       roda o motor de validação (MIT etc.)
+  GET  /api/gestao/ocorrencias/{id}/evidencias/{eid}/validacoes    histórico de execuções de validação
+  POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/validacoes/{vid}/liberar  gestor libera reprovação
   POST /api/gestao/ocorrencias/{id}/revisao             revisor aceita ou recusa
   PUT  /api/gestao/ocorrencias/{id}/dependencias        adiciona/atualiza uma dependência (só gestor)
   DELETE /api/gestao/ocorrencias/{id}/dependencias/{did} remove uma dependência (só gestor)
 """
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas import ApiResponse, SessionUser
 from app.schemas_gestao_planejamento import DependenciaOcorrenciaIn, EvidenciaIn, Ocorrencia, RevisaoIn, TransicaoStatusIn
+from app.schemas_gestao_validacao import LiberarExcecaoIn, ValidacaoExecucao
 from app.security.gate import usuario_logado
 from app.services import gestao_execucao_service as svc
+from app.services import gestao_validacao_service as validacao_svc
 from app.services.gestao_execucao_service import SemPermissao
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
@@ -27,9 +35,9 @@ router = APIRouter(prefix="/api/gestao/ocorrencias", tags=["gestao-ocorrencias"]
 Id = Annotated[int, Path(ge=1)]
 
 
-def _executa(fn, *args):
+def _executa(fn, *args, **kwargs):
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except NaoEncontrado as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except SemPermissao as exc:
@@ -68,6 +76,38 @@ def iniciar_checklist(oid: Id, item_id: Id, db: Session = Depends(get_db), u: Se
 @router.post("/{oid}/evidencias", response_model=ApiResponse[Ocorrencia], status_code=201)
 def anexar_evidencia(body: EvidenciaIn, oid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
     return ApiResponse(data=_executa(svc.anexar_evidencia, db, u, oid, body.descricao, body.referencia))
+
+
+@router.post("/{oid}/evidencias/{eid}/anexos", response_model=ApiResponse[Ocorrencia], status_code=201)
+async def anexar_arquivo(oid: Id, eid: Id, arquivo: UploadFile = File(...), tipoDocumentoCodigo: str = Form(""),
+                         db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    conteudo = await arquivo.read()
+    return ApiResponse(data=_executa(
+        svc.anexar_arquivo, db, u, oid, eid, nome_original=arquivo.filename or "arquivo",
+        mime_tipo=arquivo.content_type or "", conteudo=conteudo, tipo_documento_codigo=tipoDocumentoCodigo.strip()))
+
+
+@router.get("/{oid}/evidencias/{eid}/anexos/{aid}/arquivo")
+def baixar_anexo(oid: Id, eid: Id, aid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    anexo = _executa(svc.obter_anexo, db, u, oid, eid, aid)
+    return FileResponse(anexo.caminho, media_type=anexo.mime_tipo or "application/octet-stream", filename=anexo.nome_original)
+
+
+@router.post("/{oid}/evidencias/{eid}/validar", response_model=ApiResponse[ValidacaoExecucao], status_code=201)
+def validar(oid: Id, eid: Id, motivoRetificacao: str = Query(""), db: Session = Depends(get_db),
+           u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(validacao_svc.validar_evidencia, db, u, oid, eid, motivoRetificacao))
+
+
+@router.get("/{oid}/evidencias/{eid}/validacoes", response_model=ApiResponse[list[ValidacaoExecucao]])
+def listar_validacoes(oid: Id, eid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(validacao_svc.listar_execucoes, db, u, oid, eid))
+
+
+@router.post("/{oid}/evidencias/{eid}/validacoes/{vid}/liberar", response_model=ApiResponse[ValidacaoExecucao])
+def liberar_validacao(body: LiberarExcecaoIn, oid: Id, eid: Id, vid: Id, db: Session = Depends(get_db),
+                      u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(validacao_svc.liberar_excecao, db, u, oid, eid, vid, body.motivo))
 
 
 @router.post("/{oid}/revisao", response_model=ApiResponse[Ocorrencia])

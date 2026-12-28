@@ -355,12 +355,24 @@ class ChecklistOcorrenciaItem(BaseModel):
     iniciadoEm: str | None
 
 
+class Anexo(BaseModel):
+    id: int
+    tipoDocumentoCodigo: str
+    nomeOriginal: str
+    mimeTipo: str
+    tamanhoBytes: int
+    versao: int
+    enviadoPor: str
+    enviadoEm: str
+
+
 class Evidencia(BaseModel):
     id: int
     descricao: str
     referencia: str
     enviadoPor: str
     enviadoEm: str
+    anexos: list[Anexo] = []
 
 
 class EvidenciaIn(_Entrada):

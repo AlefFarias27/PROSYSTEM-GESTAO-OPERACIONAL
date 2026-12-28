@@ -1,15 +1,30 @@
-/** Filtros das listas da Gestão Operacional: busca, empresa, situação, prazo e responsável (este, só o gestor). */
+/**
+ * Filtros das listas da Gestão Operacional: busca, empresa, situação, prazo e responsável (este, só o gestor).
+ * Empresa/situação/responsável são de múltipla escolha (lista vazia = sem restrição, mostra tudo); prazo continua
+ * de escolha única porque as opções são faixas que se sobrepõem (7 dias já inclui os vencidos), não categorias.
+ */
 import { prazoPassa, type FiltroPrazo } from './situacao';
 
 export interface FiltrosEstado {
   busca: string;
-  empresa: string;
-  situacao: string;
+  empresas: string[];
+  situacoes: string[];
   prazo: FiltroPrazo;
-  responsavel: string;
+  responsaveis: string[];
 }
 
-export const FILTROS_VAZIOS: FiltrosEstado = { busca: '', empresa: '', situacao: '', prazo: '', responsavel: '' };
+export const FILTROS_VAZIOS: FiltrosEstado = { busca: '', empresas: [], situacoes: [], prazo: '', responsaveis: [] };
+
+export const filtroAtivo = (f: FiltrosEstado): boolean => (
+  !!f.busca.trim() || !!f.empresas.length || !!f.situacoes.length || !!f.prazo || !!f.responsaveis.length
+);
+
+/** Lê empresa/responsável de `?empresa=&responsavel=` (vindos de um link da Visão geral) para abrir a tela já filtrada. */
+export function filtrosDaUrl(params: URLSearchParams): FiltrosEstado {
+  const empresa = params.get('empresa');
+  const responsavel = params.get('responsavel');
+  return { ...FILTROS_VAZIOS, empresas: empresa ? [empresa] : [], responsaveis: responsavel ? [responsavel] : [] };
+}
 
 export interface Acesso<T> {
   texto: (r: T) => string;
@@ -23,9 +38,9 @@ const semAcento = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLo
 
 export function filtrar<T>(itens: T[], f: FiltrosEstado, a: Acesso<T>): T[] {
   const termo = semAcento(f.busca.trim());
-  return itens.filter((r) => (!f.empresa || a.empresa(r) === f.empresa)
-    && (!f.situacao || a.situacao(r) === f.situacao)
-    && (!f.responsavel || a.responsavel(r) === f.responsavel)
+  return itens.filter((r) => (!f.empresas.length || f.empresas.includes(a.empresa(r)))
+    && (!f.situacoes.length || f.situacoes.includes(a.situacao(r)))
+    && (!f.responsaveis.length || f.responsaveis.includes(a.responsavel(r)))
     && prazoPassa(a.prazo(r), f.prazo)
     && (!termo || semAcento(a.texto(r)).includes(termo)));
 }

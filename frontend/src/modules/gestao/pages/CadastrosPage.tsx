@@ -80,7 +80,7 @@ function Cadastros() {
           {contexto.empresas.filter((e) => bate(e.nome, e.cnpj)).map((e) => (
             <tr key={e.chave} className={e.ativo ? '' : 'muted'}>
               <td className="go-titulo">{e.nome}</td><td className="mono">{e.cnpj}</td>
-              <td>{e.origem === 'focco' ? 'Grupo (Focco)' : 'Avulsa'}{!e.ativo && ' · inativa'}</td>
+              <td>{e.origem === 'focco' ? 'Grupo (Focco)' : e.origem === 'topmanager' ? 'Grupo (TopManager)' : 'Avulsa'}{!e.ativo && ' · inativa'}</td>
               <td>{e.regimeTributario ?? <span className="hint">sem regime</span>}</td>
               <td className="num">{usosEmpresa.get(e.chave) ?? 0}</td>
               <td className="go-acoes">
@@ -224,7 +224,7 @@ function EditorEmpresa({ alvo, onFechar, onSalvo }: { alvo: EmpresaGestao | null
   };
 
   return (
-    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Empresa${alvo ? ` ${alvo.origem === 'focco' ? '(grupo)' : '(avulsa)'}` : ' avulsa'}`}
+    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Empresa${alvo ? ` ${alvo.origem === 'focco' ? '(Focco)' : alvo.origem === 'topmanager' ? '(TopManager)' : '(avulsa)'}` : ' avulsa'}`}
       onFechar={onFechar}
       rodape={(
         <>
@@ -239,7 +239,12 @@ function EditorEmpresa({ alvo, onFechar, onSalvo }: { alvo: EmpresaGestao | null
           <label htmlFor="emp-nome">Nome *</label>
           <input id="emp-nome" className="input" value={v.nome} maxLength={255} disabled={!avulsa}
             onChange={(e) => setV({ ...v, nome: e.target.value })} />
-          {!avulsa && <div className="hint">Empresa do grupo: nome vem do Focco, não dá para editar aqui.</div>}
+          {!avulsa && (
+            <div className="hint">
+              {alvo?.origem === 'topmanager' ? 'Empresa do grupo: nome vem do TopManager, não dá para editar aqui.'
+                : 'Empresa do grupo: nome vem do Focco, não dá para editar aqui.'}
+            </div>
+          )}
         </div>
         <div className="field">
           <label htmlFor="emp-cnpj">CNPJ</label>

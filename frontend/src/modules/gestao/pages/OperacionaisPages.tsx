@@ -6,12 +6,13 @@
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { Check, History, Pencil, RefreshCw } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { usePodeEditar } from '../../../context/AcessoContext';
 import { useGestao } from '../GestaoContext';
 import { AcompanharModal, ConcluirModal, HistoricoModal } from '../components/AcoesModais';
 import { BarraFiltros, Carregando, Prazo, SituacaoTag } from '../components/Comuns';
 import FormularioModal, { type Alvo } from '../components/FormularioModal';
-import { FILTROS_VAZIOS, filtrar, type FiltrosEstado } from '../core/filtros';
+import { FILTROS_VAZIOS, filtrar, filtroAtivo, filtrosDaUrl, type FiltrosEstado } from '../core/filtros';
 import {
   dataBr, situacaoAtividade, situacaoCertificado, situacaoIntimacao, situacaoProcesso,
 } from '../core/situacao';
@@ -51,7 +52,8 @@ export function CertificadosPage() {
 
 function Certificados() {
   const { registros, contexto, nomeUsuario, nomeEmpresa } = useGestao();
-  const [f, setF] = useState<FiltrosEstado>(FILTROS_VAZIOS);
+  const [params] = useSearchParams();
+  const [f, setF] = useState<FiltrosEstado>(() => filtrosDaUrl(params));
   const [editar, setEditar] = useState<Alvo | null>(null);
   const lista = useMemo(() => filtrar(registros?.certificados ?? [], f, {
     texto: (c) => `${c.nome} ${c.tipo} ${c.obs} ${nomeEmpresa(c.empresa, c.empresaNome)} ${nomeUsuario(c.responsavel)}`,
@@ -76,7 +78,7 @@ function Certificados() {
                   {contexto?.gestor && <td className="go-acoes"><BotaoEditar onClick={() => setEditar({ tipo: 'certificado', item: c })} /></td>}
                 </tr>
               ))}
-              {!lista.length && <Vazio colunas={7} filtrado={Object.values(f).some(Boolean)} />}
+              {!lista.length && <Vazio colunas={7} filtrado={filtroAtivo(f)} />}
             </tbody>
           </table>
         </div>
@@ -143,7 +145,7 @@ function Atividades() {
                   </td>
                 </tr>
               ))}
-              {!lista.length && <Vazio colunas={8} filtrado={Object.values(f).some(Boolean)} />}
+              {!lista.length && <Vazio colunas={8} filtrado={filtroAtivo(f)} />}
             </tbody>
           </table>
         </div>
@@ -167,7 +169,8 @@ export function ProcessosPage() {
 function Processos() {
   const { registros, contexto, nomeUsuario, nomeEmpresa, podeMexer } = useGestao();
   const podeEditar = usePodeEditar();
-  const [f, setF] = useState<FiltrosEstado>(FILTROS_VAZIOS);
+  const [params] = useSearchParams();
+  const [f, setF] = useState<FiltrosEstado>(() => filtrosDaUrl(params));
   const [atualizar, setAtualizar] = useState<Processo | null>(null);
   const [editar, setEditar] = useState<Alvo | null>(null);
   const lista = useMemo(() => filtrar(registros?.processos ?? [], f, {
@@ -201,7 +204,7 @@ function Processos() {
                   </tr>
                 );
               })}
-              {!lista.length && <Vazio colunas={7} filtrado={Object.values(f).some(Boolean)} />}
+              {!lista.length && <Vazio colunas={7} filtrado={filtroAtivo(f)} />}
             </tbody>
           </table>
         </div>
@@ -224,7 +227,8 @@ export function IntimacoesPage() {
 function Intimacoes() {
   const { registros, contexto, nomeUsuario, nomeEmpresa, podeMexer } = useGestao();
   const podeEditar = usePodeEditar();
-  const [f, setF] = useState<FiltrosEstado>(FILTROS_VAZIOS);
+  const [params] = useSearchParams();
+  const [f, setF] = useState<FiltrosEstado>(() => filtrosDaUrl(params));
   const [atualizar, setAtualizar] = useState<Intimacao | null>(null);
   const [editar, setEditar] = useState<Alvo | null>(null);
   const lista = useMemo(() => filtrar(registros?.intimacoes ?? [], f, {
@@ -259,7 +263,7 @@ function Intimacoes() {
                   </tr>
                 );
               })}
-              {!lista.length && <Vazio colunas={8} filtrado={Object.values(f).some(Boolean)} />}
+              {!lista.length && <Vazio colunas={8} filtrado={filtroAtivo(f)} />}
             </tbody>
           </table>
         </div>

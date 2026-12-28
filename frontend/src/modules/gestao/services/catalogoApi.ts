@@ -8,6 +8,7 @@ import type {
   PerfilAtividade, PerfilAtividadeIn, PerfilIn, PlanejamentoItem, PlanejamentoMensal, PreVisualizacaoOcorrencia,
   ReconciliarOut, RevisaoIn, TransicaoStatusIn, VinculoLegado,
 } from '../core/tiposPlanejamento';
+import type { LiberarExcecaoIn, ValidacaoExecucao } from '../core/tiposValidacao';
 
 export { mensagemErro };
 
@@ -91,6 +92,19 @@ export const ocorrenciasApi = {
   iniciarChecklist: (id: number, itemId: number) =>
     desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/checklist/${itemId}/iniciar`)),
   anexarEvidencia: (id: number, b: EvidenciaIn) => desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/evidencias`, b)),
+  anexarArquivo: (id: number, evidenciaId: number, arquivo: File, tipoDocumentoCodigo: string) => {
+    const form = new FormData();
+    form.append('arquivo', arquivo);
+    form.append('tipoDocumentoCodigo', tipoDocumentoCodigo);
+    return desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/evidencias/${evidenciaId}/anexos`, form));
+  },
+  urlAnexo: (id: number, evidenciaId: number, anexoId: number) => `${OC}/${id}/evidencias/${evidenciaId}/anexos/${anexoId}/arquivo`,
+  validar: (id: number, evidenciaId: number, motivoRetificacao: string) =>
+    desembrulhar<ValidacaoExecucao>(api.post(`${OC}/${id}/evidencias/${evidenciaId}/validar`, null, { params: { motivoRetificacao } })),
+  listarValidacoes: (id: number, evidenciaId: number) =>
+    desembrulhar<ValidacaoExecucao[]>(api.get(`${OC}/${id}/evidencias/${evidenciaId}/validacoes`)),
+  liberarValidacao: (id: number, evidenciaId: number, validacaoId: number, b: LiberarExcecaoIn) =>
+    desembrulhar<ValidacaoExecucao>(api.post(`${OC}/${id}/evidencias/${evidenciaId}/validacoes/${validacaoId}/liberar`, b)),
   revisar: (id: number, b: RevisaoIn) => desembrulhar<Ocorrencia>(api.post(`${OC}/${id}/revisao`, b)),
   gravarDependencia: (id: number, b: DependenciaOcorrenciaIn) => desembrulhar<Ocorrencia>(api.put(`${OC}/${id}/dependencias`, b)),
   excluirDependencia: (id: number, depId: number) => desembrulhar<Ocorrencia>(api.delete(`${OC}/${id}/dependencias/${depId}`)),

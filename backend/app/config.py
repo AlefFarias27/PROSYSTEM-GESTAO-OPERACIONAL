@@ -58,6 +58,21 @@ class Settings(BaseSettings):
     # Diretório do Instant Client (a imagem define via ENV; vazio = modo thin).
     oracle_client_lib_dir: str = ""
 
+    # --- Fonte SQL Server (TopManager): empresas do grupo que não fecham balancete no Focco
+    # (Triple 3, AJDS, Aroeira 333, Isatrê, 333 Empreendimentos/Engenharia/Participações, DVH, AJ Gestão
+    # Imobiliária), SÓ LEITURA. Sem estas variáveis a fonte é só ignorada (nenhuma rota depende dela).
+    topmanager_host: str = ""
+    topmanager_port: int = 1433
+    topmanager_database: str = ""
+    topmanager_username: str = ""
+    topmanager_password: str = ""
+    # Dev/teste: devolve uma lista de empresas fictícias (sem conectar em nada) — nunca ligar em produção.
+    topmanager_mock: bool = False
+
+    # --- Anexos (comprovação fiscal, Fase 6) ---
+    # Raiz em disco dos arquivos anexados às evidências — volume Docker próprio (nunca o código da aplicação).
+    anexos_dir: str = "/data/anexos"
+
     @property
     def sso_configurado(self) -> bool:
         """True quando as credenciais de SSO estão presentes (ativa o gate real)."""
@@ -68,6 +83,12 @@ class Settings(BaseSettings):
         """True quando dá para abrir conexão com o Oracle do Focco."""
         return bool(self.focco_host and self.focco_service_name
                     and self.focco_username and self.focco_password)
+
+    @property
+    def topmanager_configurado(self) -> bool:
+        """True quando dá para abrir conexão com o SQL Server do TopManager."""
+        return bool(self.topmanager_host and self.topmanager_database
+                    and self.topmanager_username and self.topmanager_password)
 
 
 settings = Settings()

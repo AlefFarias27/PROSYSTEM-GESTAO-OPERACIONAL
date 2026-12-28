@@ -61,7 +61,7 @@ export default function RegrasBalancete() {
   // Mantém os dados anteriores enquanto relê depois de gravar (a árvore não pisca).
   const dados = bal.dados && (bal.chave === chave || bal.chave.startsWith(`${empresa}|${competencia}|`)) ? bal.dados : null;
   const arvore = useMemo(() => montarArvore(dados?.contas ?? []), [dados]);
-  const visivel = useMemo(() => filtrarArvore(arvore, { busca, situacao: '', responsavel: '' }), [arvore, busca]);
+  const visivel = useMemo(() => filtrarArvore(arvore, { busca, situacoes: [], responsaveis: [] }), [arvore, busca]);
   const noGrupo = grupo ? acharNo(arvore, grupo) : null;
   const gerais = (regras?.prazos ?? []).filter((p) => !p.conta).sort((a, b) => b.competencia.localeCompare(a.competencia));
   const nomeCal = (id: string) => (id ? regras?.calendarios.find((c) => c.id === id)?.nome ?? id : 'o que cobre o mês');

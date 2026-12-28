@@ -5,7 +5,7 @@
  * obrigatória, checklist, dependências e vínculo com o módulo legado que esta atividade representa, se houver.
  */
 import { useEffect, useState } from 'react';
-import { Eye, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Eye, Pencil, Plus, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ComboBox, Modal, MultiSelect, useToast } from '../../../components/ui';
 import { usePodeEditar } from '../../../context/AcessoContext';
 import { useGestao } from '../GestaoContext';
@@ -15,7 +15,27 @@ import {
   ROTULO_PERIODICIDADE, ROTULO_VINCULO_LEGADO, PERIODICIDADES_CANONICAS, descreverRegra, regraPadrao,
   type AtivModelo, type AtivModeloIn, type PreVisualizacaoOcorrencia, type RegraVencimento, type VinculoModuloLegado,
 } from '../core/tiposPlanejamento';
+import {
+  type Captura, type FormatoDocumento, type Operacao, type RegraValidacao, type RegraValidacaoIn, type Severidade,
+  type TipoDado, type TipoDocumento, type TipoDocumentoCampoIn, type TipoDocumentoIn,
+} from '../core/tiposValidacao';
 import { catalogoApi, mensagemErro } from '../services/catalogoApi';
+import { validacaoApi } from '../services/validacaoApi';
+
+const FORMATOS_DOCUMENTO: FormatoDocumento[] = ['xml', 'pdf'];
+const TIPOS_DADO: TipoDado[] = ['texto', 'data_mmaaaa', 'data_aaaammdd', 'decimal', 'lista_decimal', 'lista_registros', 'flag_presente'];
+const CAPTURAS: Captura[] = ['', 'depois', 'antes', 'abaixo'];
+const ROTULO_CAPTURA: Record<Captura, string> = {
+  '': '(no próprio rótulo)', depois: 'depois do rótulo', antes: 'antes do rótulo',
+  abaixo: 'na linha abaixo do rótulo',
+};
+const SEVERIDADES: Severidade[] = ['erro', 'alerta'];
+const OPERACOES: Operacao[] = [
+  'arquivo_presente', 'campo_presente', 'campos_iguais', 'soma_igual', 'campo_em_tabela', 'campo_igual_cadastro',
+  'dentro_do_prazo', 'comparacao_historica', 'cruzamento_fechamento', 'hash_duplicado', 'manual_necessario',
+  'sem_movimento_informativo', 'sem_repeticao', 'subcampo_igual_a_campo', 'zerado_em_mes_exige_justificativa',
+  'versao_menor_bloqueia', 'exigir_motivo_retificacao',
+];
 
 const VINCULOS: VinculoModuloLegado[] = ['', 'balancete', 'certificado', 'atividade_fiscal', 'processo_tramita', 'intimacao'];
 
@@ -53,6 +73,7 @@ export default function CatalogoPage() {
   const [busca, setBusca] = useState('');
   const [editando, setEditando] = useState<AtivModelo | 'novo' | null>(null);
   const [previsualizando, setPrevisualizando] = useState<AtivModelo | null>(null);
+  const [validandoModelo, setValidandoModelo] = useState<AtivModelo | null>(null);
 
   const carregar = () => {
     catalogoApi.modelos().then((m) => { setLista(m); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
@@ -61,6 +82,17 @@ export default function CatalogoPage() {
 
   const termo = busca.trim().toLowerCase();
   const filtrados = (lista ?? []).filter((m) => !termo || `${m.codigo} ${m.nome} ${m.departamento}`.toLowerCase().includes(termo));
+
+  const excluir = async (m: AtivModelo) => {
+    if (!window.confirm(`Excluir a atividade "${m.nome}" do catálogo?`)) return;
+    try {
+      await catalogoApi.excluirModelo(m.id);
+      carregar();
+      toast('Atividade excluída.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
 
   return (
     <div className="stack go">
@@ -101,6 +133,12 @@ export default function CatalogoPage() {
                     <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditando(m)}>
                       <Pencil size={13} strokeWidth={1.75} aria-hidden /> Editar
                     </button>
+                    <button type="button" className="btn small ghost" onClick={() => setValidandoModelo(m)}>
+                      <ShieldCheck size={13} strokeWidth={1.75} aria-hidden /> Documentos e validação
+                    </button>
+                    <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => { void excluir(m); }}>
+                      <Trash2 size={13} strokeWidth={1.75} aria-hidden /> Excluir
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -117,6 +155,7 @@ export default function CatalogoPage() {
       {previsualizando && (
         <PreVisualizarModal modelo={previsualizando} empresas={contexto?.empresas ?? []} onFechar={() => setPrevisualizando(null)} />
       )}
+      {validandoModelo && <EditorMotorValidacao modelo={validandoModelo} onFechar={() => setValidandoModelo(null)} />}
     </div>
   );
 }
@@ -142,29 +181,12 @@ function EditorModelo({ alvo, onFechar, onSalvo }: { alvo: AtivModelo | null; on
     }
   };
 
-  const excluir = async () => {
-    if (!alvo || !window.confirm('Excluir esta atividade do catálogo?')) return;
-    setSalvando(true);
-    try {
-      await catalogoApi.excluirModelo(alvo.id);
-      onSalvo();
-    } catch (e) {
-      toast(mensagemErro(e), 'err');
-    } finally {
-      setSalvando(false);
-    }
-  };
-
   const outrasAtividades = useGestaoCatalogoCache().filter((m) => m.id !== alvo?.id);
 
   return (
     <Modal aberto largo titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Atividade do catálogo`} onFechar={onFechar}
       rodape={(
         <>
-          {alvo && <button type="button" className="btn danger" disabled={salvando} onClick={() => { void excluir(); }}>
-            <Trash2 size={14} strokeWidth={1.75} aria-hidden /> Excluir
-          </button>}
-          <span className="go-espaco" />
           <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
           <button type="button" className="btn primary" disabled={salvando} onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
         </>
@@ -312,6 +334,318 @@ function PreVisualizarModal({ modelo, empresas, onFechar }: {
           )}
         </div>
       )}
+    </Modal>
+  );
+}
+
+type AbaMotor = 'documentos' | 'regras';
+
+function EditorMotorValidacao({ modelo, onFechar }: { modelo: AtivModelo; onFechar: () => void }) {
+  const [aba, setAba] = useState<AbaMotor>('documentos');
+  const [tipos, setTipos] = useState<TipoDocumento[] | null>(null);
+  const [regras, setRegras] = useState<RegraValidacao[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [editandoTipo, setEditandoTipo] = useState<TipoDocumento | 'novo' | null>(null);
+  const [editandoRegra, setEditandoRegra] = useState<RegraValidacao | 'novo' | null>(null);
+  const podeEditar = usePodeEditar();
+  const { toast } = useToast();
+
+  const carregar = () => {
+    validacaoApi.tiposDocumento(modelo.id).then((l) => { setTipos(l); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
+    validacaoApi.regras(modelo.id).then((l) => { setRegras(l); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
+  };
+  useEffect(() => { carregar(); }, [modelo.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const excluirTipo = async (t: TipoDocumento) => {
+    if (!window.confirm(`Excluir o tipo de documento "${t.nome}"?`)) return;
+    try {
+      await validacaoApi.excluirTipoDocumento(modelo.id, t.id);
+      carregar(); toast('Tipo de documento excluído.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  const excluirRegra = async (r: RegraValidacao) => {
+    if (!window.confirm(`Excluir a regra "${r.codigo}"?`)) return;
+    try {
+      await validacaoApi.excluirRegra(modelo.id, r.id);
+      carregar(); toast('Regra excluída.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  return (
+    <Modal aberto largo titulo={`Documentos e validação · ${modelo.nome}`} onFechar={onFechar}
+      rodape={<button type="button" className="btn" onClick={onFechar}>Fechar</button>}>
+      <div className="hint go-ajuda">
+        Tipos de documento esperados (XML/PDF, com os campos a extrair) e regras que o motor roda ao validar uma evidência
+        desta atividade. Sem nenhum tipo cadastrado, a atividade não usa o motor de validação.
+      </div>
+      <div className="tabs section-gap" role="tablist">
+        <button type="button" role="tab" aria-selected={aba === 'documentos'} className={aba === 'documentos' ? 'on' : ''} onClick={() => setAba('documentos')}>
+          Tipos de documento
+        </button>
+        <button type="button" role="tab" aria-selected={aba === 'regras'} className={aba === 'regras' ? 'on' : ''} onClick={() => setAba('regras')}>
+          Regras de validação
+        </button>
+      </div>
+      {erro && <div className="notice err section-gap">{erro}</div>}
+
+      {aba === 'documentos' && (
+        <div className="section-gap">
+          <div className="row spread">
+            <div />
+            <button type="button" className="btn primary small" disabled={!podeEditar} onClick={() => setEditandoTipo('novo')}>
+              <Plus size={14} strokeWidth={1.75} aria-hidden /> Cadastrar tipo de documento
+            </button>
+          </div>
+          <div className="twrap tall section-gap">
+            <table className="t">
+              <thead><tr><th>Código</th><th>Nome</th><th>Formato</th><th>Campos</th><th>Obrigatório</th><th>Situação</th><th /></tr></thead>
+              <tbody>
+                {(tipos ?? []).map((t) => (
+                  <tr key={t.id} className={t.ativo ? '' : 'muted'}>
+                    <td className="mono">{t.codigo}</td><td className="go-titulo">{t.nome}</td><td>{t.formato.toUpperCase()}</td>
+                    <td>{t.campos.length}</td><td>{t.obrigatorio ? 'Sim' : 'Não'}</td><td>{t.ativo ? 'Ativo' : 'Inativo'}</td>
+                    <td className="go-acoes">
+                      <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditandoTipo(t)}>
+                        <Pencil size={13} strokeWidth={1.75} aria-hidden /></button>
+                      <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => void excluirTipo(t)}>
+                        <Trash2 size={13} strokeWidth={1.75} aria-hidden /></button>
+                    </td>
+                  </tr>
+                ))}
+                {tipos && !tipos.length && <tr><td className="empty-cell" colSpan={7}>Nenhum tipo de documento cadastrado.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {aba === 'regras' && (
+        <div className="section-gap">
+          <div className="row spread">
+            <div />
+            <button type="button" className="btn primary small" disabled={!podeEditar} onClick={() => setEditandoRegra('novo')}>
+              <Plus size={14} strokeWidth={1.75} aria-hidden /> Cadastrar regra
+            </button>
+          </div>
+          <div className="twrap tall section-gap">
+            <table className="t">
+              <thead><tr><th>Código</th><th>Categoria</th><th>Severidade</th><th>Operação</th><th>Descrição</th><th>Situação</th><th /></tr></thead>
+              <tbody>
+                {(regras ?? []).map((r) => (
+                  <tr key={r.id} className={r.ativo ? '' : 'muted'}>
+                    <td className="mono">{r.codigo}</td><td>{r.categoria}</td>
+                    <td><span className={`tag ${r.severidade === 'erro' ? 'err' : 'warn'}`}>{r.severidade}</span></td>
+                    <td className="mono">{r.operacao}</td><td>{r.descricao}</td><td>{r.ativo ? 'Ativa' : 'Inativa'}</td>
+                    <td className="go-acoes">
+                      <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditandoRegra(r)}>
+                        <Pencil size={13} strokeWidth={1.75} aria-hidden /></button>
+                      <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => void excluirRegra(r)}>
+                        <Trash2 size={13} strokeWidth={1.75} aria-hidden /></button>
+                    </td>
+                  </tr>
+                ))}
+                {regras && !regras.length && <tr><td className="empty-cell" colSpan={7}>Nenhuma regra cadastrada.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {editandoTipo && (
+        <EditorTipoDocumento modeloId={modelo.id} alvo={editandoTipo === 'novo' ? null : editandoTipo} onFechar={() => setEditandoTipo(null)}
+          onSalvo={() => { setEditandoTipo(null); carregar(); toast('Tipo de documento salvo.', 'ok'); }} />
+      )}
+      {editandoRegra && (
+        <EditorRegra modeloId={modelo.id} alvo={editandoRegra === 'novo' ? null : editandoRegra} onFechar={() => setEditandoRegra(null)}
+          onSalvo={() => { setEditandoRegra(null); carregar(); toast('Regra salva.', 'ok'); }} />
+      )}
+    </Modal>
+  );
+}
+
+function campoVazio(ordem: number): TipoDocumentoCampoIn {
+  return { campo: '', rotulo: '', tipoDado: 'texto', xpath: '', repeticaoXpath: '', rotuloAncora: '', captura: '', pagina: null, ordem };
+}
+
+function EditorTipoDocumento({ modeloId, alvo, onFechar, onSalvo }: {
+  modeloId: number; alvo: TipoDocumento | null; onFechar: () => void; onSalvo: () => void;
+}) {
+  const { toast } = useToast();
+  const [v, setV] = useState<TipoDocumentoIn>(() => (alvo
+    ? {
+        codigo: alvo.codigo, nome: alvo.nome, formato: alvo.formato, obrigatorio: alvo.obrigatorio, ativo: alvo.ativo,
+        campos: alvo.campos.map((c) => ({
+          campo: c.campo, rotulo: c.rotulo, tipoDado: c.tipoDado, xpath: c.xpath, repeticaoXpath: c.repeticaoXpath,
+          rotuloAncora: c.rotuloAncora, captura: c.captura, pagina: c.pagina, ordem: c.ordem,
+        })),
+      }
+    : { codigo: '', nome: '', formato: 'xml', obrigatorio: true, ativo: true, campos: [] }));
+  const [salvando, setSalvando] = useState(false);
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await validacaoApi.gravarTipoDocumento(modeloId, alvo?.id ?? null, v);
+      onSalvo();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const mudarCampo = (i: number, patch: Partial<TipoDocumentoCampoIn>) =>
+    setV({ ...v, campos: v.campos.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+
+  return (
+    <Modal aberto largo titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Tipo de documento`} onFechar={onFechar}
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field"><label htmlFor="td-codigo">Código *</label>
+          <input id="td-codigo" className="input" value={v.codigo} disabled={!!alvo} onChange={(e) => setV({ ...v, codigo: e.target.value })} /></div>
+        <div className="field go-largo"><label htmlFor="td-nome">Nome *</label>
+          <input id="td-nome" className="input" value={v.nome} onChange={(e) => setV({ ...v, nome: e.target.value })} /></div>
+        <div className="field narrow"><label htmlFor="td-formato">Formato *</label>
+          <select id="td-formato" className="select" value={v.formato} onChange={(e) => setV({ ...v, formato: e.target.value as FormatoDocumento })}>
+            {FORMATOS_DOCUMENTO.map((f) => <option key={f} value={f}>{f.toUpperCase()}</option>)}
+          </select></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.obrigatorio}
+          onChange={(e) => setV({ ...v, obrigatorio: e.target.checked })} /> Obrigatório</label></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.ativo}
+          onChange={(e) => setV({ ...v, ativo: e.target.checked })} /> Ativo</label></div>
+      </div>
+
+      <div className="section-gap">
+        <label>Campos a extrair</label>
+        <div className="hint">
+          XML: preencha o xpath (e repetição-xpath para listas, ex. "DebitosApurados/DebitoApurado"). PDF: preencha o
+          rótulo-âncora (texto de referência no documento) e onde capturar o valor em relação a ele.
+        </div>
+        <div className="stack section-gap">
+          {v.campos.map((c, i) => (
+            <div key={i} className="card tight">
+              <div className="row spread">
+                <div className="fields go-form" style={{ flex: 1 }}>
+                  <div className="field narrow"><label htmlFor={`tdc-campo-${i}`}>Campo (nome lógico) *</label>
+                    <input id={`tdc-campo-${i}`} className="input" value={c.campo} onChange={(e) => mudarCampo(i, { campo: e.target.value })} /></div>
+                  <div className="field"><label htmlFor={`tdc-rotulo-${i}`}>Rótulo</label>
+                    <input id={`tdc-rotulo-${i}`} className="input" value={c.rotulo} onChange={(e) => mudarCampo(i, { rotulo: e.target.value })} /></div>
+                  <div className="field narrow"><label htmlFor={`tdc-tipo-${i}`}>Tipo de dado *</label>
+                    <select id={`tdc-tipo-${i}`} className="select" value={c.tipoDado} onChange={(e) => mudarCampo(i, { tipoDado: e.target.value as TipoDado })}>
+                      {TIPOS_DADO.map((td) => <option key={td} value={td}>{td}</option>)}
+                    </select></div>
+                  <div className="field narrow"><label htmlFor={`tdc-ordem-${i}`}>Ordem</label>
+                    <input id={`tdc-ordem-${i}`} className="input" type="number" value={c.ordem} onChange={(e) => mudarCampo(i, { ordem: Number(e.target.value) })} /></div>
+
+                  <div className="field go-largo"><label htmlFor={`tdc-xpath-${i}`}>XPath (XML)</label>
+                    <input id={`tdc-xpath-${i}`} className="input" value={c.xpath} onChange={(e) => mudarCampo(i, { xpath: e.target.value })} /></div>
+                  <div className="field go-largo"><label htmlFor={`tdc-repxpath-${i}`}>Repetição-XPath (XML, listas)</label>
+                    <input id={`tdc-repxpath-${i}`} className="input" value={c.repeticaoXpath} onChange={(e) => mudarCampo(i, { repeticaoXpath: e.target.value })} /></div>
+
+                  <div className="field go-largo"><label htmlFor={`tdc-ancora-${i}`}>Rótulo-âncora (PDF)</label>
+                    <input id={`tdc-ancora-${i}`} className="input" value={c.rotuloAncora} onChange={(e) => mudarCampo(i, { rotuloAncora: e.target.value })} /></div>
+                  <div className="field narrow"><label htmlFor={`tdc-captura-${i}`}>Captura (PDF)</label>
+                    <select id={`tdc-captura-${i}`} className="select" value={c.captura} onChange={(e) => mudarCampo(i, { captura: e.target.value as Captura })}>
+                      {CAPTURAS.map((cp) => <option key={cp} value={cp}>{ROTULO_CAPTURA[cp]}</option>)}
+                    </select></div>
+                  <div className="field narrow"><label htmlFor={`tdc-pagina-${i}`}>Página (PDF, opcional)</label>
+                    <input id={`tdc-pagina-${i}`} className="input" type="number" min={1} value={c.pagina ?? ''}
+                      onChange={(e) => mudarCampo(i, { pagina: e.target.value ? Number(e.target.value) : null })} /></div>
+                </div>
+                <button type="button" className="btn icon ghost" aria-label="Remover campo"
+                  onClick={() => setV({ ...v, campos: v.campos.filter((_, j) => j !== i) })}>
+                  <X size={14} strokeWidth={1.75} aria-hidden />
+                </button>
+              </div>
+            </div>
+          ))}
+          <button type="button" className="btn small ghost" onClick={() => setV({ ...v, campos: [...v.campos, campoVazio(v.campos.length)] })}>
+            <Plus size={13} strokeWidth={1.75} aria-hidden /> Adicionar campo
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function EditorRegra({ modeloId, alvo, onFechar, onSalvo }: {
+  modeloId: number; alvo: RegraValidacao | null; onFechar: () => void; onSalvo: () => void;
+}) {
+  const { toast } = useToast();
+  const [v, setV] = useState(() => (alvo
+    ? {
+        codigo: alvo.codigo, categoria: alvo.categoria, descricao: alvo.descricao, severidade: alvo.severidade,
+        operacao: alvo.operacao, ordem: alvo.ordem, ativo: alvo.ativo,
+      }
+    : { codigo: '', categoria: '', descricao: '', severidade: 'erro' as Severidade, operacao: 'manual_necessario' as Operacao, ordem: 0, ativo: true }));
+  const [parametrosTexto, setParametrosTexto] = useState(() => JSON.stringify(alvo?.parametros ?? {}, null, 2));
+  const [erroParametros, setErroParametros] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+
+  const salvar = async () => {
+    let parametros: Record<string, unknown>;
+    try {
+      parametros = JSON.parse(parametrosTexto || '{}');
+    } catch {
+      setErroParametros('Parâmetros inválidos: não é um JSON válido.');
+      return;
+    }
+    setErroParametros(null);
+    setSalvando(true);
+    const b: RegraValidacaoIn = { ...v, parametros };
+    try {
+      await validacaoApi.gravarRegra(modeloId, alvo?.id ?? null, b);
+      onSalvo();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Regra de validação`} onFechar={onFechar}
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field narrow"><label htmlFor="rv-codigo">Código *</label>
+          <input id="rv-codigo" className="input" value={v.codigo} disabled={!!alvo} onChange={(e) => setV({ ...v, codigo: e.target.value })} /></div>
+        <div className="field narrow"><label htmlFor="rv-categoria">Categoria</label>
+          <input id="rv-categoria" className="input" maxLength={1} value={v.categoria} onChange={(e) => setV({ ...v, categoria: e.target.value })} /></div>
+        <div className="field narrow"><label htmlFor="rv-severidade">Severidade *</label>
+          <select id="rv-severidade" className="select" value={v.severidade} onChange={(e) => setV({ ...v, severidade: e.target.value as Severidade })}>
+            {SEVERIDADES.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select></div>
+        <div className="field narrow"><label htmlFor="rv-ordem">Ordem</label>
+          <input id="rv-ordem" className="input" type="number" value={v.ordem} onChange={(e) => setV({ ...v, ordem: Number(e.target.value) })} /></div>
+        <div className="field go-largo"><label htmlFor="rv-operacao">Operação *</label>
+          <select id="rv-operacao" className="select" value={v.operacao} onChange={(e) => setV({ ...v, operacao: e.target.value as Operacao })}>
+            {OPERACOES.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select></div>
+        <div className="field go-largo"><label htmlFor="rv-descricao">Descrição *</label>
+          <textarea id="rv-descricao" className="input" rows={2} value={v.descricao} onChange={(e) => setV({ ...v, descricao: e.target.value })} /></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.ativo}
+          onChange={(e) => setV({ ...v, ativo: e.target.checked })} /> Ativa</label></div>
+        <div className="field go-largo"><label htmlFor="rv-parametros">Parâmetros (JSON)</label>
+          <textarea id="rv-parametros" className="input mono" rows={8} value={parametrosTexto} onChange={(e) => setParametrosTexto(e.target.value)} />
+          <div className="hint">Campos esperados variam por operação (ex.: referência a documento/campo, tolerância, mensagem de orientação).</div>
+          {erroParametros && <div className="notice err">{erroParametros}</div>}
+        </div>
+      </div>
     </Modal>
   );
 }

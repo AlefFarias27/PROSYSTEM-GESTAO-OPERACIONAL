@@ -33,9 +33,13 @@
 .go-prazo.atrasado { color: var(--up); font-weight: 600; }
 .go-prazo.atrasado small { color: var(--up); }
 
-.go .go-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.go .go-kpis { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .go .go-kpi-link { text-decoration: none; color: inherit; transition: box-shadow .15s, border-color .15s; }
 .go .go-kpi-link:hover { border-color: var(--accent); box-shadow: var(--shadow); }
+.go .go-kpi-filtro { appearance: none; width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.go .go-kpi-filtro.on { border-color: var(--accent); box-shadow: var(--shadow); background: var(--accentSoft); }
+.go .go-kpi-filtro.on::before { background: var(--accent); }
+.go .go-limpar-foco { margin-left: 8px; }
 .go .go-duas { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 
 .go .tabs .go-cnt { font-size: 10px; color: var(--faint); margin-left: 4px; }

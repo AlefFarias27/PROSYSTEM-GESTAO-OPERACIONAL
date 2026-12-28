@@ -1,9 +1,12 @@
-"""Planejamento de Atividades › cadastro central de empresas (grupo Focco + avulsas), com regime tributário.
+"""Planejamento de Atividades › cadastro central de empresas (grupo Focco + TopManager + avulsas), com regime
+tributário.
 
 `listar()` é a fonte única de "todas as empresas": usada por `gestao_service.contexto()` (beneficia também
 Certificados/Processos/Intimações, que leem a mesma lista) e por `gestao_planejamento_service.gerar_previa`.
-Mescla o cadastro local (`gestao_empresas`) com o Focco ao vivo, sincronizando nome/cnpj de volta quando o Focco
-responde (sync-on-read) — mesmo padrão já usado em `gestao_service._nome_empresa`/`gestao_catalogo_service._nome_empresa`.
+Mescla o cadastro local (`gestao_empresas`) com o Focco e o TopManager ao vivo, sincronizando nome/cnpj de volta
+quando a fonte responde (sync-on-read) — mesmo padrão já usado em `gestao_service._nome_empresa`/
+`gestao_catalogo_service._nome_empresa`. Uma empresa do TopManager cuja raiz de CNPJ já aparece no Focco nunca
+entra (é a mesma empresa, só que o Focco já fecha o balancete dela).
 
 Mudar o regime tributário de uma empresa dispara `sincronizar_perfil_do_regime`: fecha a vigência do vínculo com
 o perfil "dono" do regime antigo (se houver) e abre um vínculo novo com o perfil do regime atual (se já
@@ -15,16 +18,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database_focco import FonteFoccoError
+from app.database_topmanager import FonteTopManagerError
 from app.models.gestao import GestaoEmpresa
 from app.models.gestao_planejamento import GestaoEmpresaPerfil, GestaoPerfil
 from app.schemas_gestao import EmpresaGestao, EmpresaIn
 from app.services import gestao_service as gs
+from app.services import topmanager_service as tm_svc
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
 # Faixa reservada para chaves mintadas de empresas avulsas — nunca colide com um código real do Focco (nos dados
-# vistos, códigos de empresa são números pequenos) e continua passando no regex `^\d{1,20}$` usado em todo o
-# sistema para "empresa", sem exigir nenhuma mudança em Certificados/Processos/Intimações.
+# vistos, códigos de empresa são números pequenos) nem com a faixa do TopManager (`topmanager_service.
+# FAIXA_TOPMANAGER`), e continua passando no regex `^\d{1,20}$` usado em todo o sistema para "empresa", sem
+# exigir nenhuma mudança em Certificados/Processos/Intimações.
 _FAIXA_AVULSA = 9_000_000_000
+
+
+def _raiz_cnpj(cnpj: str) -> str:
+    return "".join(c for c in cnpj if c.isdigit())[:8]
 
 
 def _obter(db: Session, eid: int) -> GestaoEmpresa:
@@ -40,15 +50,20 @@ def _out(e: GestaoEmpresa, sub_empresas: list[int]) -> EmpresaGestao:
 
 
 def listar(db: Session) -> list[EmpresaGestao]:
-    """Todas as empresas (Focco ao vivo + avulsas cadastradas), com o regime/ativo/obs do cadastro local. Toda
-    empresa do Focco ainda não cadastrada localmente é criada aqui (sync-on-read); nome/cnpj divergentes são
-    atualizados. Empresas avulsas nunca aparecem no Focco — vêm só do cadastro local, ordenadas por nome e
-    anexadas ao final (preserva a ordem do Focco para quem já depende dela)."""
+    """Todas as empresas (Focco + TopManager ao vivo, e avulsas cadastradas), com o regime/ativo/obs do cadastro
+    local. Toda empresa do Focco ou do TopManager ainda não cadastrada localmente é criada aqui (sync-on-read);
+    nome/cnpj divergentes são atualizados. Uma empresa do TopManager com a mesma raiz de CNPJ de uma do Focco é
+    descartada (já está representada pela do Focco). Empresas avulsas vêm só do cadastro local. Ordem: Focco (como
+    vem de lá, para quem já depende dela) + TopManager (por nome) + avulsas (por nome)."""
     locais = {e.chave: e for e in db.execute(select(GestaoEmpresa)).scalars()}
     try:
         focco = gs.empresas_focco()
     except FonteFoccoError:
         focco = []
+    try:
+        topmanager = tm_svc.empresas()
+    except FonteTopManagerError:
+        topmanager = []
 
     mudou = False
     saida: list[EmpresaGestao] = []
@@ -64,8 +79,26 @@ def listar(db: Session) -> list[EmpresaGestao]:
             e.nome, e.cnpj = f.nome, f.cnpj
             mudou = True
         saida.append(_out(e, f.empresas))
+
+    raizes_focco = {_raiz_cnpj(f.cnpj) for f in focco}
+    novas_topmanager = []
+    for t in topmanager:
+        if _raiz_cnpj(t.cnpj) in raizes_focco:
+            continue
+        e = locais.get(t.chave)
+        if e is None:
+            e = GestaoEmpresa(chave=t.chave, origem="topmanager", nome=t.nome, cnpj=t.cnpj)
+            db.add(e)
+            db.flush()
+            locais[t.chave] = e
+            mudou = True
+        elif e.nome != t.nome or e.cnpj != t.cnpj:
+            e.nome, e.cnpj = t.nome, t.cnpj
+            mudou = True
+        novas_topmanager.append(e)
     if mudou:
         db.commit()
+    saida.extend(_out(e, []) for e in sorted(novas_topmanager, key=lambda e: e.nome.lower()))
 
     avulsas = sorted((e for e in locais.values() if e.origem == "avulsa"), key=lambda e: e.nome.lower())
     saida.extend(_out(e, []) for e in avulsas)
@@ -106,8 +139,8 @@ def _em_uso_no_legado(db: Session, chave: str) -> bool:
 
 def excluir(db: Session, eid: int) -> None:
     e = _obter(db, eid)
-    if e.origem == "focco":
-        raise RegraGestao("Empresas do grupo (Focco) não podem ser excluídas — inative-a se não usa mais.")
+    if e.origem in ("focco", "topmanager"):
+        raise RegraGestao("Empresas do grupo (Focco/TopManager) não podem ser excluídas — inative-a se não usa mais.")
     em_uso = db.execute(select(GestaoEmpresaPerfil).where(GestaoEmpresaPerfil.empresa == e.chave)).scalars().first()
     if em_uso or _em_uso_no_legado(db, e.chave):
         raise RegraGestao("Esta empresa está em uso em algum cadastro: remova os vínculos antes de excluir.")

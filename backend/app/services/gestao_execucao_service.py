@@ -16,15 +16,17 @@ na tela legada (balancete/atividade fiscal/processo/intimação), que sincroniza
 """
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.gestao_planejamento import (
-    GestaoAtivModelo, GestaoEvidencia, GestaoOcorrencia, GestaoOcorrenciaChecklist, GestaoOcorrenciaDependencia,
-    GestaoVinculoLegado,
+    GestaoAnexo, GestaoAtivModelo, GestaoEvidencia, GestaoOcorrencia, GestaoOcorrenciaChecklist,
+    GestaoOcorrenciaDependencia, GestaoVinculoLegado,
 )
+from app.models.gestao_validacao import GestaoRegraValidacao, GestaoValidacaoExecucao
 from app.schemas import SessionUser
-from app.schemas_gestao_planejamento import ChecklistOcorrenciaItem, Evidencia, Ocorrencia
+from app.schemas_gestao_planejamento import Anexo, ChecklistOcorrenciaItem, Evidencia, Ocorrencia
+from app.services import gestao_armazenamento_service as armazenamento
 from app.services import gestao_service as gs
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
@@ -73,10 +75,17 @@ def _checklist_out(db: Session, oid: int) -> list[ChecklistOcorrenciaItem]:
                                     iniciadoPor=i.iniciado_por, iniciadoEm=_iso(i.iniciado_em)) for i in db.execute(q).scalars()]
 
 
+def _anexos_out(db: Session, evidencia_id: int) -> list[Anexo]:
+    q = select(GestaoAnexo).where(GestaoAnexo.evidencia_id == evidencia_id).order_by(GestaoAnexo.enviado_em)
+    return [Anexo(id=a.id, tipoDocumentoCodigo=a.tipo_documento_codigo, nomeOriginal=a.nome_original,
+                  mimeTipo=a.mime_tipo, tamanhoBytes=a.tamanho_bytes, versao=a.versao, enviadoPor=a.enviado_por,
+                  enviadoEm=_iso(a.enviado_em) or "") for a in db.execute(q).scalars()]
+
+
 def _evidencias_out(db: Session, oid: int) -> list[Evidencia]:
     q = select(GestaoEvidencia).where(GestaoEvidencia.ocorrencia_id == oid).order_by(GestaoEvidencia.enviado_em)
     return [Evidencia(id=e.id, descricao=e.descricao, referencia=e.referencia, enviadoPor=e.enviado_por,
-                      enviadoEm=_iso(e.enviado_em) or "") for e in db.execute(q).scalars()]
+                      enviadoEm=_iso(e.enviado_em) or "", anexos=_anexos_out(db, e.id)) for e in db.execute(q).scalars()]
 
 
 def _dependencias_out(db: Session, oid: int) -> list[int]:
@@ -139,6 +148,20 @@ def _bloqueios_para_concluir(db: Session, o: GestaoOcorrencia, m: GestaoAtivMode
             bloqueios.append("Esta atividade exige evidência — nenhuma anexada ainda.")
     if m is not None and m.revisao_obrigatoria and o.revisao_status != "aceita":
         bloqueios.append("Esta atividade exige revisão — ainda não foi aceita pelo revisor.")
+    if m is not None:
+        tem_regras = db.execute(select(GestaoRegraValidacao).where(
+            GestaoRegraValidacao.modelo_id == m.id, GestaoRegraValidacao.ativo.is_(True))).scalars().first() is not None
+        if tem_regras:
+            ultima = db.execute(
+                select(GestaoValidacaoExecucao)
+                .join(GestaoEvidencia, GestaoEvidencia.id == GestaoValidacaoExecucao.evidencia_id)
+                .where(GestaoEvidencia.ocorrencia_id == o.id)
+                .order_by(GestaoValidacaoExecucao.executado_em.desc())
+            ).scalars().first()
+            if ultima is None:
+                bloqueios.append("Esta atividade exige validação automática — rode a validação antes de concluir.")
+            elif ultima.resultado_geral == "reprovado" and not ultima.liberado_por:
+                bloqueios.append("A última validação foi reprovada — peça ao gestor para liberar a exceção.")
     return bloqueios
 
 
@@ -248,6 +271,58 @@ def anexar_evidencia(db: Session, u: SessionUser, oid: int, descricao: str, refe
     db.add(GestaoEvidencia(ocorrencia_id=oid, descricao=descricao, referencia=referencia, enviado_por=gs.login(u)))
     db.commit()
     return _ocorrencia_out(db, o)
+
+
+def _obter_evidencia(db: Session, oid: int, eid: int) -> GestaoEvidencia:
+    e = db.get(GestaoEvidencia, eid)
+    if e is None or e.ocorrencia_id != oid:
+        raise NaoEncontrado("Evidência não encontrada.")
+    return e
+
+
+def anexar_arquivo(db: Session, u: SessionUser, oid: int, eid: int, *, nome_original: str, mime_tipo: str,
+                   conteudo: bytes, tipo_documento_codigo: str) -> Ocorrencia:
+    """Novo upload do MESMO `tipo_documento_codigo` na MESMA evidência não substitui o anterior — vira uma
+    nova versão (histórico de retificações)."""
+    o = _visivel(db, u, oid)
+    if not _pode_executar(db, u, o):
+        raise SemPermissao("Só o responsável pela ocorrência ou o gestor anexa arquivo.")
+    _obter_evidencia(db, oid, eid)
+    versao = 1
+    if tipo_documento_codigo:
+        ultima = db.execute(select(func.max(GestaoAnexo.versao)).where(
+            GestaoAnexo.evidencia_id == eid, GestaoAnexo.tipo_documento_codigo == tipo_documento_codigo)).scalar()
+        versao = (ultima or 0) + 1
+    caminho, hash_sha256 = armazenamento.salvar(
+        conteudo, empresa=o.empresa, competencia=o.competencia_referencia, nome_original=nome_original)
+    db.add(GestaoAnexo(evidencia_id=eid, tipo_documento_codigo=tipo_documento_codigo, nome_original=nome_original,
+                       mime_tipo=mime_tipo, tamanho_bytes=len(conteudo), hash_sha256=hash_sha256, caminho=caminho,
+                       versao=versao, enviado_por=gs.login(u)))
+    db.commit()
+    return _ocorrencia_out(db, o)
+
+
+def obter_anexo(db: Session, u: SessionUser, oid: int, eid: int, aid: int) -> GestaoAnexo:
+    """Para download: a mesma visibilidade de leitura da ocorrência basta (responsável, revisor ou gestor)."""
+    _visivel(db, u, oid)
+    _obter_evidencia(db, oid, eid)
+    a = db.get(GestaoAnexo, aid)
+    if a is None or a.evidencia_id != eid:
+        raise NaoEncontrado("Anexo não encontrado.")
+    return a
+
+
+# ---------------------------------------------------------------- reaproveitado por gestao_validacao_service ----
+def ocorrencia_visivel(db: Session, u: SessionUser, oid: int) -> GestaoOcorrencia:
+    return _visivel(db, u, oid)
+
+
+def pode_executar(db: Session, u: SessionUser, o: GestaoOcorrencia) -> bool:
+    return _pode_executar(db, u, o)
+
+
+def evidencia_da_ocorrencia(db: Session, oid: int, eid: int) -> GestaoEvidencia:
+    return _obter_evidencia(db, oid, eid)
 
 
 def revisar(db: Session, u: SessionUser, oid: int, aceita: bool, observacao: str) -> Ocorrencia:

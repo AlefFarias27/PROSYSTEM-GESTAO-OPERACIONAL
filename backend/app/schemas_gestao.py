@@ -47,7 +47,7 @@ Periodicidade = Literal["Semanal", "Mensal", "Bimestral", "Trimestral", "Semestr
 SituacaoProcesso = Literal["Em andamento", "Aguardando retorno", "Concluído", "Arquivado"]
 SituacaoIntimacao = Literal["Em análise", "Em atendimento", "Respondida", "Arquivada"]
 RegimeTributario = Literal["Simples Nacional", "Lucro Presumido", "Lucro Real"]
-OrigemEmpresa = Literal["focco", "avulsa"]
+OrigemEmpresa = Literal["focco", "topmanager", "avulsa"]
 
 
 class _Entrada(BaseModel):
@@ -61,11 +61,12 @@ class UsuarioGestao(BaseModel):
 
 
 class EmpresaGestao(BaseModel):
-    """Empresa do grupo (Focco) ou avulsa (cadastrada à mão), cadastro central em `gestao_empresas`. Para
-    `origem='focco'`: matriz + filiais pela raiz do CNPJ (`chave` = código da matriz, `empresas` = os códigos).
-    Para `origem='avulsa'`: `empresas` fica vazio. Os campos novos (`id`, `origem`, `regimeTributario`, `ativo`)
-    têm default porque `focco_service.empresas()` ainda monta este mesmo schema só com chave/nome/cnpj/empresas
-    (leitura direta do Oracle, sem cadastro local)."""
+    """Empresa do grupo (Focco), do TopManager ou avulsa (cadastrada à mão), cadastro central em
+    `gestao_empresas`. Para `origem='focco'`: matriz + filiais pela raiz do CNPJ (`chave` = código da matriz,
+    `empresas` = os códigos). Para `origem='topmanager'` e `origem='avulsa'`: `empresas` fica vazio. Os campos
+    novos (`id`, `origem`, `regimeTributario`, `ativo`) têm default porque `focco_service.empresas()` e
+    `topmanager_service.empresas()` ainda montam este mesmo schema só com chave/nome/cnpj/empresas (leitura
+    direta da fonte, sem cadastro local)."""
     id: int = 0
     chave: str
     nome: str
@@ -268,12 +269,14 @@ class AcompanhamentoIntimacaoIn(_Entrada):
 
 
 # ---------------------------------------------------------------- fechamento do balancete ----
-SituacaoConta = Literal["ok", "andamento", "na"]
+SituacaoConta = Literal["ok", "andamento", "na", "pendente_terceiros"]
 
 
 class ContaBalancete(BaseModel):
     """Nó da árvore do plano. Contas sintéticas (níveis 1 a 4) vêm só com código, descrição e nível; a
-    analítica (nível 5) traz prazo, responsável e situação do mês (situação vazia = pendente)."""
+    analítica (nível 5) traz prazo, responsável e situação do mês (situação vazia = pendente). Em
+    «pendente_terceiros», `obs` é o motivo da pendência; `pendenciaResolvidaEm` é quando ela deixou de ser
+    pendente de terceiros (nulo enquanto estiver pendente, ou se nunca esteve)."""
     conta: str
     descricao: str
     nivel: int
@@ -288,6 +291,7 @@ class ContaBalancete(BaseModel):
     obs: str = ""
     marcadoPor: str = ""
     marcadoEm: str | None = None
+    pendenciaResolvidaEm: str | None = None
 
 
 class Balancete(BaseModel):
@@ -306,8 +310,14 @@ class MarcaBalanceteIn(_Entrada):
     competencia: Competencia
     conta: ContaFocco
     # Vazio = volta a pendente.
-    situacao: Literal["", "ok", "andamento", "na"]
+    situacao: Literal["", "ok", "andamento", "na", "pendente_terceiros"]
     obs: TextoLongo = ""
+
+    @model_validator(mode="after")
+    def _terceiros_tem_motivo(self) -> "MarcaBalanceteIn":
+        if self.situacao == "pendente_terceiros" and not self.obs.strip():
+            raise ValueError("pendente de terceiros precisa do motivo da pendência")
+        return self
 
 
 class PrazoBalancete(BaseModel):

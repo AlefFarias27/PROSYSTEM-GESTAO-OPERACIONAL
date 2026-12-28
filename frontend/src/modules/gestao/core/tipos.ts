@@ -4,7 +4,7 @@ export interface UsuarioGestao { username: string; nome: string }
 
 export type RegimeTributario = 'Simples Nacional' | 'Lucro Presumido' | 'Lucro Real';
 export const REGIMES_TRIBUTARIOS: RegimeTributario[] = ['Simples Nacional', 'Lucro Presumido', 'Lucro Real'];
-export type OrigemEmpresa = 'focco' | 'avulsa';
+export type OrigemEmpresa = 'focco' | 'topmanager' | 'avulsa';
 
 /** Cadastro genérico de valores de lista (combobox com busca e criação inline). */
 export type CategoriaLista = 'departamento' | 'orgao' | 'referencia_normativa';
@@ -25,7 +25,7 @@ export interface EmpresaGestao {
   obs: string;
 }
 
-/** Nome/CNPJ só gravam para `origem: 'avulsa'` (o backend ignora para uma do Focco). */
+/** Nome/CNPJ só gravam para `origem: 'avulsa'` (o backend ignora para uma do Focco ou do TopManager). */
 export interface EmpresaIn { nome: string; cnpj: string; regimeTributario: RegimeTributario | null; ativo: boolean; obs: string }
 
 export interface Contexto {
@@ -102,8 +102,8 @@ export interface IntimacaoIn {
 }
 
 // ---------------------------------------------------------------- fechamento do balancete ----
-/** Situação de uma conta analítica no mês ('' = pendente). */
-export type SituacaoConta = '' | 'ok' | 'andamento' | 'na';
+/** Situação de uma conta analítica no mês ('' = pendente). Em `pendente_terceiros`, `obs` é o motivo (obrigatório). */
+export type SituacaoConta = '' | 'ok' | 'andamento' | 'na' | 'pendente_terceiros';
 /** De onde veio o prazo / o responsável: a própria conta, uma conta de cima, a regra geral ou nenhuma. */
 export type Origem = '' | 'conta' | 'grupo' | 'geral';
 
@@ -113,6 +113,8 @@ export interface ContaBalancete {
   diaUtil: number | null; prazo: string; origemPrazo: Origem;
   responsavel: string; origemResponsavel: Origem;
   situacao: SituacaoConta; obs: string; marcadoPor: string; marcadoEm: string | null;
+  /** Quando saiu de `pendente_terceiros` para outra situação; null enquanto pendente ou se nunca esteve. */
+  pendenciaResolvidaEm: string | null;
 }
 
 export interface Balancete {

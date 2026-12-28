@@ -73,7 +73,7 @@ export function JanelaGrupo({ no, sub, colunas, celulas, destacar, topo, onFecha
           <thead><tr><th>Conta</th>{colunas}</tr></thead>
           <tbody>
             {folhas.map((f) => (
-              <tr key={f.c.conta} className={destacar?.(f) ? 'go-achada' : undefined}>
+              <tr key={`${f.empresa ?? ''}-${f.c.conta}`} className={destacar?.(f) ? 'go-achada' : undefined}>
                 <td className="go-conta-arv">
                   <div className="tree-node">
                     <span className="mono go-cod">{f.c.conta}</span>

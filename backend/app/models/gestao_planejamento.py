@@ -284,14 +284,37 @@ class GestaoOcorrenciaChecklist(Base):
 
 
 class GestaoEvidencia(Base):
-    """Evidência de uma ocorrência — referência textual/link, sem upload de arquivo (sem infraestrutura de
-    armazenamento no stack hoje; extensão futura explícita, fora deste plano)."""
+    """Evidência de uma ocorrência — referência textual/link, podendo ter arquivos anexados (`GestaoAnexo`,
+    Fase 6 — comprovação fiscal)."""
     __tablename__ = "gestao_evidencias"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     ocorrencia_id: Mapped[int] = mapped_column(ForeignKey("gestao_ocorrencias.id", ondelete="CASCADE"), index=True)
     descricao: Mapped[str] = mapped_column(String(300))
     referencia: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    enviado_por: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    enviado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GestaoAnexo(Base):
+    """Arquivo anexado a uma evidência. `tipo_documento_codigo` só é preenchido quando o upload é feito
+    informando o código de um tipo de documento configurado no motor de validação (`GestaoTipoDocumento`,
+    ver `models/gestao_validacao.py`) — sem FK de propósito (mesmo padrão de referência solta do resto do
+    sistema, ex. `responsavel`): o motor de validação é lido pelo código, não pelo id. `versao` é por
+    (evidencia_id, tipo_documento_codigo) — um novo upload do MESMO tipo de documento na MESMA evidência cria
+    uma nova versão em vez de substituir a anterior (histórico de retificações, F1 do pedido de validação do
+    MIT). `hash_sha256` permite detectar o mesmo arquivo reaproveitado numa empresa/competência diferente."""
+    __tablename__ = "gestao_anexos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    evidencia_id: Mapped[int] = mapped_column(ForeignKey("gestao_evidencias.id", ondelete="CASCADE"), index=True)
+    tipo_documento_codigo: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    nome_original: Mapped[str] = mapped_column(String(255))
+    mime_tipo: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    tamanho_bytes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    hash_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    caminho: Mapped[str] = mapped_column(String(500))
+    versao: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     enviado_por: Mapped[str] = mapped_column(String(255), default="", server_default="")
     enviado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -23,6 +23,7 @@ TELAS: tuple[tuple[str, str, str], ...] = (
     # Planejamento de Atividades (Fase 1): catálogo canônico de atividades e perfis de empresa.
     ("utilitarios/gestao/catalogo", "Gestão Operacional › Catálogo de atividades", "Utilitários"),
     ("utilitarios/gestao/perfis", "Gestão Operacional › Perfis de empresa", "Utilitários"),
+    ("utilitarios/gestao/validacoes", "Gestão Operacional › Motor de validação (MIT)", "Utilitários"),
     ("utilitarios/gestao/vinculos", "Gestão Operacional › Vínculo com o legado", "Utilitários"),
     # Id mantido (gestao/planejamento) para não invalidar permissões já concedidas: só a tela mudou de
     # lugar no menu (agora é uma aba de Utilitários), o id da Central de Acesso continua o mesmo.
@@ -42,6 +43,7 @@ _CAL = (TELA_CALENDARIO,)
 # Catálogo/perfis do Planejamento de Atividades: quem edita qualquer uma das duas abas pode gravar na outra
 # (catálogo e perfis se referenciam o tempo todo — separar a permissão deixaria o cadastro inconsistente).
 _PLAN_CAD = ("utilitarios/gestao/catalogo", "utilitarios/gestao/perfis")
+_VALIDACOES = ("utilitarios/gestao/validacoes",)
 _VINCULOS = ("utilitarios/gestao/vinculos",)
 
 
@@ -113,6 +115,23 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "PUT /api/gestao/atividades-modelo/{mid}": (_PLAN_CAD, EDITAR),
     "DELETE /api/gestao/atividades-modelo/{mid}": (_PLAN_CAD, EDITAR),
     "GET /api/gestao/atividades-modelo/{mid}/pre-visualizar": (_PLAN_CAD, VER),
+    # Motor de comprovação fiscal (Fase 6): tipos de documento/regras por modelo ficam na mesma permissão do
+    # Catálogo (cadastram juntos); os cadastros de apoio do MIT têm tela própria.
+    "GET /api/gestao/atividades-modelo/{mid}/tipos-documento": (_PLAN_CAD, VER),
+    "PUT /api/gestao/atividades-modelo/{mid}/tipos-documento/{tid}": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/atividades-modelo/{mid}/tipos-documento/{tid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/atividades-modelo/{mid}/regras-validacao": (_PLAN_CAD, VER),
+    "PUT /api/gestao/atividades-modelo/{mid}/regras-validacao/{rid}": (_PLAN_CAD, EDITAR),
+    "DELETE /api/gestao/atividades-modelo/{mid}/regras-validacao/{rid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/mit/codigos": (_VALIDACOES, VER),
+    "PUT /api/gestao/mit/codigos/{cid}": (_VALIDACOES, EDITAR),
+    "DELETE /api/gestao/mit/codigos/{cid}": (_VALIDACOES, EDITAR),
+    "GET /api/gestao/mit/conta-tributo": (_VALIDACOES, VER),
+    "PUT /api/gestao/mit/conta-tributo/{cid}": (_VALIDACOES, EDITAR),
+    "DELETE /api/gestao/mit/conta-tributo/{cid}": (_VALIDACOES, EDITAR),
+    "GET /api/gestao/mit/prazos": (_VALIDACOES, VER),
+    "PUT /api/gestao/mit/prazos/{pid}": (_VALIDACOES, EDITAR),
+    "DELETE /api/gestao/mit/prazos/{pid}": (_VALIDACOES, EDITAR),
     "GET /api/gestao/perfis": (_PLAN_CAD, VER),
     "POST /api/gestao/perfis": (_PLAN_CAD, EDITAR),
     "PUT /api/gestao/perfis/{pid}": (_PLAN_CAD, EDITAR),
@@ -156,6 +175,11 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "PUT /api/gestao/ocorrencias/{oid}/checklist/{item_id}": (("gestao/ocorrencias",), EDITAR),
     "POST /api/gestao/ocorrencias/{oid}/checklist/{item_id}/iniciar": (("gestao/ocorrencias",), EDITAR),
     "POST /api/gestao/ocorrencias/{oid}/evidencias": (("gestao/ocorrencias",), EDITAR),
+    "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/anexos": (("gestao/ocorrencias",), EDITAR),
+    "GET /api/gestao/ocorrencias/{oid}/evidencias/{eid}/anexos/{aid}/arquivo": (("gestao/ocorrencias",), VER),
+    "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validar": (("gestao/ocorrencias",), EDITAR),
+    "GET /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validacoes": (("gestao/ocorrencias",), VER),
+    "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validacoes/{vid}/liberar": (("gestao/ocorrencias",), EDITAR),
     "POST /api/gestao/ocorrencias/{oid}/revisao": (("gestao/ocorrencias",), EDITAR),
     "PUT /api/gestao/ocorrencias/{oid}/dependencias": (("gestao/ocorrencias",), EDITAR),
     "DELETE /api/gestao/ocorrencias/{oid}/dependencias/{dep_id}": (("gestao/ocorrencias",), EDITAR),

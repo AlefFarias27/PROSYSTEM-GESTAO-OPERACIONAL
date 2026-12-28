@@ -39,8 +39,10 @@ RUN pip install -r requirements.txt
 # Código da aplicação.
 COPY . .
 
-# Roda como usuário não-root.
-RUN useradd -m appuser && chown -R appuser /app
+# Roda como usuário não-root. /data/anexos é o volume dos arquivos de evidência (Fase 6) — precisa existir
+# e já ser do appuser ANTES do volume nomeado ser montado (Docker só copia o conteúdo/dono do diretório da
+# imagem para o volume na primeira criação dele).
+RUN useradd -m appuser && mkdir -p /data/anexos && chown -R appuser /app /data/anexos
 USER appuser
 
 EXPOSE 3000

@@ -8,9 +8,18 @@ pydantic==2.10.4
 pydantic-settings==2.7.0
 pyjwt==2.10.1
 httpx==0.28.1
+# Upload de arquivo (anexos de evidência, Fase 6) — FastAPI exige para UploadFile/Form em requisições multipart.
+python-multipart==0.0.20
+# Motor de comprovação fiscal (Fase 6): leitura segura de XML (entidades externas desativadas) e extração de
+# texto de PDF (rótulo-âncora, sem OCR) para o cruzamento XML × PDF × cadastro × fechamento do MIT.
+defusedxml==0.7.1
+pdfplumber==0.11.4
 # Focco (só leitura): empresas e plano de contas no Oracle (SQLAlchemy, dialeto oracle+oracledb). O servidor
 # exige modo thick (verificador de senha 0x939), com o Instant Client instalado na imagem (ver Dockerfile).
 oracledb==4.0.2
+# TopManager (só leitura): empresas do grupo fora do Focco, no SQL Server (dialeto mssql+pymssql). Traz o
+# FreeTDS embutido na wheel — dispensa ODBC do sistema.
+pymssql==2.4.8
 
 # Dev/testes (mantidos aqui por simplicidade; a imagem de runtime não os usa em produção).
 pytest==8.3.4

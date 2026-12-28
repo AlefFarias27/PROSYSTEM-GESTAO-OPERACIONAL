@@ -208,6 +208,33 @@ def test_concluir_sem_iniciar_captura_inicio_retroativo(pessoas, monkeypatch):
     assert item["iniciadoPor"] == "sandy-oc" == item["concluidoPor"]
 
 
+def test_anexar_arquivo_a_evidencia_e_versionar_retificacao(pessoas, monkeypatch):
+    _usar_empresa(monkeypatch, "9090")
+    oid = _cadastrar_e_liberar(pessoas["jessica"], "9090", "2031-04", "OC-10", evidencia_obrigatoria=True)
+    ev = _dados(pessoas["sandy"].post(f"{OC}/{oid}/evidencias", json={"descricao": "Validação MIT", "referencia": ""}))
+    eid = ev["evidencias"][-1]["id"]
+
+    r = pessoas["sandy"].post(f"{OC}/{oid}/evidencias/{eid}/anexos",
+                              files={"arquivo": ("apuracao.xml", b"<xml>1</xml>", "application/xml")},
+                              data={"tipoDocumentoCodigo": "mit_xml"})
+    o = _dados(r)
+    anexo = next(a for e in o["evidencias"] if e["id"] == eid for a in e["anexos"])
+    assert anexo["nomeOriginal"] == "apuracao.xml" and anexo["versao"] == 1 and anexo["tipoDocumentoCodigo"] == "mit_xml"
+
+    # Retificação: mesmo tipo de documento na mesma evidência vira versão 2, não substitui a anterior.
+    o2 = _dados(pessoas["sandy"].post(f"{OC}/{oid}/evidencias/{eid}/anexos",
+                                      files={"arquivo": ("apuracao-v2.xml", b"<xml>2</xml>", "application/xml")},
+                                      data={"tipoDocumentoCodigo": "mit_xml"}))
+    anexos = next(e for e in o2["evidencias"] if e["id"] == eid)["anexos"]
+    assert sorted(a["versao"] for a in anexos) == [1, 2]
+
+    baixado = pessoas["sandy"].get(f"{OC}/{oid}/evidencias/{eid}/anexos/{anexo['id']}/arquivo")
+    assert baixado.status_code == 200 and baixado.content == b"<xml>1</xml>"
+
+    # Quem não tem acesso à ocorrência não baixa (mesma régua de visibilidade — nunca 403 por existência).
+    assert pessoas["jonathan"].get(f"{OC}/{oid}/evidencias/{eid}/anexos/{anexo['id']}/arquivo").status_code == 404
+
+
 def test_listagem_escopo_todos_e_meus(pessoas, monkeypatch):
     _usar_empresa(monkeypatch, "9087")
     _cadastrar_e_liberar(pessoas["jessica"], "9087", "2027-10", "OC-7")

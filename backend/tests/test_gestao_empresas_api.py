@@ -10,11 +10,17 @@ from app.main import app
 from app.schemas import SessionUser
 from app.schemas_gestao import EmpresaGestao
 from app.security.session import SESSION_COOKIE, assinar_sessao
-from app.services import focco_service
+from app.services import focco_service, topmanager_service
 from app.services import gestao_service as svc
 
 B = "/api/gestao"
 EMPRESAS = [EmpresaGestao(chave="9001", nome="INDUSTRIA EXEMPLO LTDA", cnpj="00.000.000/0001-00", empresas=[9001])]
+TOPMANAGER_EMPRESAS = [
+    # Raiz de CNPJ diferente da do Focco acima: é uma empresa "nova", deve aparecer.
+    EmpresaGestao(chave="8000000024", nome="TRIPLE 3 ENGENHARIA", cnpj="11.111.111/0001-11", empresas=[], origem="topmanager"),
+    # Mesma raiz de CNPJ da empresa do Focco acima ("00000000"): é a mesma empresa, não deve duplicar.
+    EmpresaGestao(chave="8000000002", nome="INDUSTRIA EXEMPLO FILIAL", cnpj="00.000.000/0002-81", empresas=[], origem="topmanager"),
+]
 
 
 def _dados(r):
@@ -35,6 +41,11 @@ def focco(monkeypatch):
     for campo, valor in (("focco_host", "oracle-teste"), ("focco_service_name", "teste"),
                          ("focco_username", "consulta"), ("focco_password", "segredo")):
         monkeypatch.setattr(settings, campo, valor)
+
+
+@pytest.fixture
+def topmanager(monkeypatch):
+    monkeypatch.setattr(topmanager_service, "empresas", lambda atualizar=False: TOPMANAGER_EMPRESAS)
 
 
 @pytest.fixture(scope="module")
@@ -188,3 +199,23 @@ def test_pendencia_nao_entra_na_previa_ate_confirmar(jessica, focco):
     # Inativa o modelo para não "vazar" em gerações de prévia de outros testes (sem vigência restritiva, uma
     # atividade mensal ativa entraria em qualquer competência gerada depois deste teste na mesma suíte).
     _dados(jessica.put(f"{B}/atividades-modelo/{modelo['id']}", json={**corpo_modelo, "ativo": False}))
+
+
+def test_empresa_topmanager_aparece_e_nao_duplica_a_do_focco(jessica, focco, topmanager):
+    empresas = _dados(jessica.get(f"{B}/empresas"))
+    chaves = {e["chave"]: e for e in empresas}
+    assert "8000000024" in chaves and chaves["8000000024"]["origem"] == "topmanager"
+    assert "8000000002" not in chaves  # mesma raiz de CNPJ da empresa 9001 do Focco: não duplica
+
+
+def test_editar_empresa_topmanager_ignora_nome_e_cnpj(jessica, focco, topmanager):
+    tm = next(x for x in _dados(jessica.get(f"{B}/empresas")) if x["chave"] == "8000000024")
+    editada = _dados(jessica.put(f"{B}/empresas/{tm['id']}", json=_empresa_in(
+        nome="NOME QUE NAO DEVERIA GRAVAR", cnpj="99.999.999/9999-99", regimeTributario="Lucro Presumido", obs="nota")))
+    assert editada["nome"] == "TRIPLE 3 ENGENHARIA" and editada["cnpj"] == "11.111.111/0001-11"
+    assert editada["regimeTributario"] == "Lucro Presumido" and editada["obs"] == "nota"
+
+
+def test_excluir_empresa_topmanager_e_bloqueado(jessica, focco, topmanager):
+    tm = next(x for x in _dados(jessica.get(f"{B}/empresas")) if x["chave"] == "8000000024")
+    assert jessica.delete(f"{B}/empresas/{tm['id']}").status_code == 422

@@ -170,7 +170,13 @@ export interface ChecklistOcorrenciaItem {
   id: number; ordem: number; texto: string; obrigatorio: boolean; concluido: boolean; concluidoPor: string; concluidoEm: string | null;
   iniciadoPor: string; iniciadoEm: string | null;
 }
-export interface Evidencia { id: number; descricao: string; referencia: string; enviadoPor: string; enviadoEm: string }
+export interface Anexo {
+  id: number; tipoDocumentoCodigo: string; nomeOriginal: string; mimeTipo: string; tamanhoBytes: number;
+  versao: number; enviadoPor: string; enviadoEm: string;
+}
+export interface Evidencia {
+  id: number; descricao: string; referencia: string; enviadoPor: string; enviadoEm: string; anexos: Anexo[];
+}
 export interface EvidenciaIn { descricao: string; referencia: string }
 
 export interface Ocorrencia {

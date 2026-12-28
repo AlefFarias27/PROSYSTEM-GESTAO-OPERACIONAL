@@ -1,6 +1,7 @@
 """Gestão Operacional › fechamento do balancete: a árvore do plano de contas do Focco de cada empresa, com a
-situação de cada conta analítica (nível 5) no mês — OK, Em andamento ou Não se aplica; sem marca = pendente.
-As contas de cima (níveis 1 a 4) só resumem as de baixo (o navegador calcula).
+situação de cada conta analítica (nível 5) no mês — OK, Em andamento, Não se aplica ou Pendente de terceiros
+(o motivo vai em `obs`, obrigatório; `pendencia_resolvida_em` grava quando a conta sai dessa situação para
+outra); sem marca = pendente. As contas de cima (níveis 1 a 4) só resumem as de baixo (o navegador calcula).
 
 Prazo = o Nº dia útil do mês seguinte à competência. Há o prazo geral e exceções por conta de qualquer nível
 (valem para ela e as de baixo); vale a conta mais específica — o código mais longo que é prefixo da analítica.
@@ -178,6 +179,7 @@ def _folha(no: No, mes: _Mes, responsavel: tuple[str, str], marca: GestaoBalSitu
         origemPrazo=origem, responsavel=responsavel[0], origemResponsavel=responsavel[1],
         situacao=marca.situacao if marca else "", obs=marca.obs if marca else "",
         marcadoPor=marca.alterado_por if marca else "", marcadoEm=_iso(marca.alterado_em) if marca else None,
+        pendenciaResolvidaEm=_iso(marca.pendencia_resolvida_em) if marca else None,
     )
 
 
@@ -218,10 +220,15 @@ def marcar(db: Session, u: SessionUser, body: MarcaBalanceteIn, nos: list[No]) -
             db.delete(m)
         m = None
     else:
+        saia_de_terceiros = m is not None and m.situacao == "pendente_terceiros" and body.situacao != "pendente_terceiros"
         if m is None:
             m = GestaoBalSituacao(empresa=body.empresa, competencia=body.competencia, conta=body.conta)
             db.add(m)
         m.situacao, m.obs, m.alterado_por, m.alterado_em = body.situacao, body.obs, eu, datetime.now(timezone.utc)
+        if body.situacao == "pendente_terceiros":
+            m.pendencia_resolvida_em = None
+        elif saia_de_terceiros:
+            m.pendencia_resolvida_em = datetime.now(timezone.utc)
     db.commit()
     # Vínculo com o Planejamento de Atividades (Fase 3) — nunca falha a marcação em si, ver docstring do módulo.
     from app.services import gestao_sync_service

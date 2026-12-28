@@ -24,18 +24,20 @@ class _Auditoria:
 
 
 class GestaoEmpresa(_Auditoria, Base):
-    """Cadastro central de empresas: as do grupo (espelhando o Focco, `origem='focco'`) e as de fora dele
-    cadastradas à mão (`origem='avulsa'`). `chave` é o mesmo código usado como `empresa` em toda a Gestão
-    Operacional (string solta, sem FK) — para `origem='focco'` é o código do Focco; para `origem='avulsa'` é
-    mintado numa faixa alta reservada (nunca colide com um código real do Focco, e continua passando nos
-    mesmos regex `^\\d{1,20}$` usados em todo o sistema). `regime_tributario` é cadastrado aqui manualmente
-    (Simples Nacional / Lucro Presumido / Lucro Real) e dirige a atribuição automática a um `GestaoPerfil`
-    marcado como o perfil daquele regime (`gestao_empresas_service.sincronizar_perfil_do_regime`)."""
+    """Cadastro central de empresas: as do grupo que fecham balancete no Focco (`origem='focco'`), as que
+    operam pelo TopManager e não entram no Focco (`origem='topmanager'`) e as de fora do grupo cadastradas à
+    mão (`origem='avulsa'`). `chave` é o mesmo código usado como `empresa` em toda a Gestão Operacional (string
+    solta, sem FK) — para `origem='focco'` é o código do Focco; para `origem='topmanager'` e `origem='avulsa'`
+    é mintado numa faixa alta reservada (`topmanager_service.FAIXA_TOPMANAGER` / `gestao_empresas_service.
+    _FAIXA_AVULSA`, nunca colidem entre si nem com um código real do Focco, e continuam passando nos mesmos
+    regex `^\\d{1,20}$` usados em todo o sistema). `regime_tributario` é cadastrado aqui manualmente (Simples
+    Nacional / Lucro Presumido / Lucro Real) e dirige a atribuição automática a um `GestaoPerfil` marcado como
+    o perfil daquele regime (`gestao_empresas_service.sincronizar_perfil_do_regime`)."""
     __tablename__ = "gestao_empresas"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     chave: Mapped[str] = mapped_column(String(20), unique=True)
-    origem: Mapped[str] = mapped_column(String(10))  # focco | avulsa
+    origem: Mapped[str] = mapped_column(String(10))  # focco | topmanager | avulsa
     nome: Mapped[str] = mapped_column(String(255))
     cnpj: Mapped[str] = mapped_column(String(18), default="", server_default="")
     regime_tributario: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -173,8 +175,9 @@ class GestaoBalResponsavel(_Auditoria, Base):
 
 
 class GestaoBalSituacao(_Auditoria, Base):
-    """Situação de uma conta analítica no fechamento do mês: ok | andamento | na (sem linha = pendente).
-    `alterado_por` / `alterado_em` = quem marcou e quando."""
+    """Situação de uma conta analítica no fechamento do mês: ok | andamento | na | pendente_terceiros (sem linha
+    = pendente). `alterado_por` / `alterado_em` = quem marcou e quando; para `pendente_terceiros`, `obs` guarda o
+    motivo da pendência e `pendencia_resolvida_em` é gravado quando a conta sai dessa situação para outra."""
     __tablename__ = "gestao_bal_situacoes"
     __table_args__ = (UniqueConstraint("empresa", "competencia", "conta", name="uq_gestao_bal_situacoes"),)
 
@@ -182,8 +185,9 @@ class GestaoBalSituacao(_Auditoria, Base):
     empresa: Mapped[str] = mapped_column(String(20))
     competencia: Mapped[str] = mapped_column(String(7))
     conta: Mapped[str] = mapped_column(String(20))
-    situacao: Mapped[str] = mapped_column(String(12))
+    situacao: Mapped[str] = mapped_column(String(20))
     obs: Mapped[str] = mapped_column(Text, default="", server_default="")
+    pendencia_resolvida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 # ---------------------------------------------------------------- calendário de dias não úteis ----

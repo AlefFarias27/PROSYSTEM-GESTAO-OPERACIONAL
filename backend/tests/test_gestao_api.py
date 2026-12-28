@@ -271,6 +271,14 @@ def test_fechamento_do_balancete(cliente, pessoas, focco):
     assert {k: v["situacao"] for k, v in f.items()} == {
         "1101020001": "andamento", "1101020002": "", "1102010001": "ok", "2101010001": "na"}
     assert _dados(marca(sandy, "1102010001", ""))["situacao"] == ""            # volta a pendente
+
+    # Pendente de terceiros: motivo obrigatório; resolvida ao sair dessa situação para outra
+    assert marca(sandy, "1102010001", "pendente_terceiros").status_code == 422                     # sem motivo
+    m = _dados(marca(sandy, "1102010001", "pendente_terceiros", "aguardando certidão do contador externo"))
+    assert (m["situacao"], m["obs"], m["pendenciaResolvidaEm"]) == ("pendente_terceiros", "aguardando certidão do contador externo", None)
+    m = _dados(marca(sandy, "1102010001", "ok"))
+    assert m["situacao"] == "ok" and m["pendenciaResolvidaEm"]
+    assert _dados(marca(sandy, "1102010001", ""))["situacao"] == ""            # volta a pendente (limpa de novo)
     # A marcação é do mês: novembro começa limpo
     assert all(not c["situacao"] for c in _folhas(_dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2026-11"}))).values())
 
