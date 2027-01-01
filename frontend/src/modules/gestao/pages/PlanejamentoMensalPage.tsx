@@ -5,14 +5,15 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  CheckCircle2, ClipboardCheck, FileEdit, Pencil, RefreshCw, Rocket, Undo2, type LucideIcon,
+  CheckCircle2, ClipboardCheck, FileEdit, PackagePlus, Pencil, RefreshCw, Rocket, Trash2, Undo2, type LucideIcon,
 } from 'lucide-react';
 import { Modal, useToast } from '../../../components/ui';
 import { usePodeEditar } from '../../../context/AcessoContext';
+import { useGestao } from '../GestaoContext';
 import {
-  ROTULO_SITUACAO_PLANEJAMENTO, type PlanejamentoItem, type PlanejamentoMensal, type SituacaoPlanejamento,
+  ROTULO_SITUACAO_PLANEJAMENTO, type AtivModelo, type PlanejamentoItem, type PlanejamentoMensal, type SituacaoPlanejamento,
 } from '../core/tiposPlanejamento';
-import { mensagemErro, planejamentoApi } from '../services/catalogoApi';
+import { catalogoApi, mensagemErro, planejamentoApi } from '../services/catalogoApi';
 
 const ICONE_SITUACAO: Record<SituacaoPlanejamento, LucideIcon> = {
   em_elaboracao: FileEdit, aguardando_aprovacao: ClipboardCheck, aprovado: CheckCircle2, liberado: Rocket,
@@ -41,7 +42,7 @@ export default function PlanejamentoMensalPage() {
   const [erro, setErro] = useState<string | null>(null);
   const [acaoEmCurso, setAcaoEmCurso] = useState(false);
   const [editandoItem, setEditandoItem] = useState<PlanejamentoItem | null>(null);
-  const [modalAcao, setModalAcao] = useState<'aprovar' | 'devolver' | 'versao-complementar' | null>(null);
+  const [modalAcao, setModalAcao] = useState<'aprovar' | 'devolver' | 'versao-complementar' | 'gerar-complementar' | null>(null);
 
   const carregar = () => {
     planejamentoApi.obter(competencia)
@@ -76,6 +77,20 @@ export default function PlanejamentoMensalPage() {
   const podeAprovarOuDevolver = planejamento?.situacao === 'aguardando_aprovacao';
   const podeLiberar = planejamento?.situacao === 'aprovado';
   const podeVersaoComplementar = planejamento?.situacao === 'aprovado' || planejamento?.situacao === 'liberado';
+
+  const apagarCompetencia = async () => {
+    if (!window.confirm(`Apagar TODA a competência ${competencia}? Remove o planejamento e as ocorrências deste mês (bloqueia se alguma já tiver trabalho registrado). Esta ação não pode ser desfeita.`)) return;
+    setAcaoEmCurso(true);
+    try {
+      const r = await planejamentoApi.excluir(competencia);
+      toast(`Competência apagada: ${r.ocorrenciasRemovidas} ocorrência(s) e ${r.itensRemovidos} item(ns) removidos.`, 'ok');
+      carregar();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setAcaoEmCurso(false);
+    }
+  };
 
   return (
     <div className="stack go">
@@ -128,6 +143,16 @@ export default function PlanejamentoMensalPage() {
               Versão complementar
             </button>
           )}
+          {planejamento && !podeGerar && (
+            <button type="button" className="btn small ghost" disabled={!podeEditar || acaoEmCurso} onClick={() => setModalAcao('gerar-complementar')}>
+              <PackagePlus size={13} strokeWidth={1.75} aria-hidden /> Gerar ocorrências complementares
+            </button>
+          )}
+          {planejamento && (
+            <button type="button" className="btn small danger" disabled={!podeEditar || acaoEmCurso} onClick={() => { void apagarCompetencia(); }}>
+              <Trash2 size={13} strokeWidth={1.75} aria-hidden /> Apagar competência
+            </button>
+          )}
         </div>
       </div>
 
@@ -142,7 +167,10 @@ export default function PlanejamentoMensalPage() {
               {(itens ?? []).map((i) => (
                 <tr key={i.id} className={i.conflito ? 'warn' : ''}>
                   <td className="go-emp">{i.empresaNome || i.empresa}</td>
-                  <td className="go-titulo">{i.modeloNome}{i.ajusteManual && <span className="hint"> · ajuste manual</span>}</td>
+                  <td className="go-titulo">
+                    {i.modeloNome}{i.estabelecimentoApelido && ` · ${i.estabelecimentoApelido}`}
+                    {i.ajusteManual && <span className="hint"> · ajuste manual</span>}
+                  </td>
                   <td>{i.competenciaReferencia}</td>
                   <td>{i.prazoLegalEfetivo || '—'}</td>
                   <td>{i.prazoInternoEfetivo}</td>
@@ -182,7 +210,62 @@ export default function PlanejamentoMensalPage() {
         <ModalTexto titulo="Versão complementar" rotulo="Motivo *" botao="Registrar" obrigatorio onFechar={() => setModalAcao(null)}
           onConfirmar={(texto) => executar(() => planejamentoApi.versaoComplementar(competencia, texto), 'Versão complementar registrada.')} />
       )}
+      {modalAcao === 'gerar-complementar' && (
+        <ModalGerarComplementar competencia={competencia} acaoEmCurso={acaoEmCurso} onFechar={() => setModalAcao(null)}
+          onConfirmar={(empresa, modeloIds) => executar(
+            () => planejamentoApi.gerarComplementar(competencia, { empresa: empresa || null, modeloIds }),
+            'Ocorrências complementares geradas.',
+          )} />
+      )}
     </div>
+  );
+}
+
+function ModalGerarComplementar({ competencia, acaoEmCurso, onFechar, onConfirmar }: {
+  competencia: string; acaoEmCurso: boolean; onFechar: () => void;
+  onConfirmar: (empresa: string, modeloIds: number[]) => Promise<void>;
+}) {
+  const { contexto } = useGestao();
+  const empresas = contexto?.empresas ?? [];
+  const [empresa, setEmpresa] = useState('');
+  const [modelos, setModelos] = useState<AtivModelo[] | null>(null);
+  const [modeloIds, setModeloIds] = useState<number[]>([]);
+
+  useEffect(() => { catalogoApi.modelos().then(setModelos).catch(() => setModelos([])); }, []);
+
+  const alternar = (id: number) => {
+    setModeloIds((atual) => (atual.includes(id) ? atual.filter((m) => m !== id) : [...atual, id]));
+  };
+
+  return (
+    <Modal aberto titulo={`Gerar ocorrências complementares · ${competencia}`} onFechar={onFechar}
+      sub="Cria só o que ainda não existe para a competência — nunca sobrescreve uma ocorrência em andamento, concluída, não aplicável ou cancelada. Deixe os filtros em branco para varrer todas as empresas e atividades."
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={acaoEmCurso} onClick={() => { void onConfirmar(empresa, modeloIds); }}>
+            {acaoEmCurso ? 'Gerando…' : 'Gerar'}
+          </button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field"><label htmlFor="gc-empresa">Empresa</label>
+          <select id="gc-empresa" className="select" value={empresa} onChange={(e) => setEmpresa(e.target.value)}>
+            <option value="">Todas</option>
+            {empresas.map((e) => <option key={e.chave} value={e.chave}>{e.nome}</option>)}
+          </select></div>
+        <div className="field go-largo"><label>Atividades (vazio = todas aplicáveis)</label>
+          <div className="stack" style={{ maxHeight: 220, overflow: 'auto' }}>
+            {(modelos ?? []).map((m) => (
+              <label key={m.id} className="go-check">
+                <input type="checkbox" checked={modeloIds.includes(m.id)} onChange={() => alternar(m.id)} /> {m.nome}
+              </label>
+            ))}
+            {modelos && !modelos.length && <span className="hint">Nenhuma atividade cadastrada.</span>}
+          </div>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

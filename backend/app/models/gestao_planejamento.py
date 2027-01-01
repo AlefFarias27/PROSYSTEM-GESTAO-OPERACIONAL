@@ -44,6 +44,12 @@ class GestaoAtivModelo(_Auditoria, Base):
     revisor_padrao: Mapped[str] = mapped_column(String(255), default="", server_default="")
     revisao_obrigatoria: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     evidencia_obrigatoria: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Quando True, a geração da prévia cria uma ocorrência por `GestaoEmpresaEstabelecimento` cadastrado da
+    # empresa (em vez de uma por empresa) — obrigação entregue por filial, ex.: SPED ICMS/IPI.
+    por_estabelecimento: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Quando True, o checklist de cada ocorrência é montado a partir de `GestaoPrefeitura` (todas as ativas),
+    # em vez do template fixo em `GestaoAtivChecklistItem` — ex.: Encerramento de ISS, uma linha por prefeitura.
+    checklist_prefeituras: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     referencia_normativa: Mapped[str] = mapped_column(Text, default="", server_default="")
     vinculo_modulo_legado: Mapped[str] = mapped_column(String(30), default="", server_default="")
     vigencia_inicio: Mapped[str] = mapped_column(String(10), default="", server_default="")
@@ -71,6 +77,32 @@ class GestaoAtivDependencia(Base):
     modelo_id: Mapped[int] = mapped_column(ForeignKey("gestao_ativ_modelos.id", ondelete="CASCADE"), index=True)
     depende_de_modelo_id: Mapped[int] = mapped_column(ForeignKey("gestao_ativ_modelos.id", ondelete="CASCADE"))
     obrigatoria: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+
+
+class GestaoPrefeitura(_Auditoria, Base):
+    """Catálogo global de prefeituras — alimenta o checklist de modelos `checklist_prefeituras` (ex.:
+    Encerramento de ISS: uma linha por prefeitura ativa, marcada manualmente todo mês conforme movimentou)."""
+    __tablename__ = "gestao_prefeituras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    nome: Mapped[str] = mapped_column(String(150))
+    uf: Mapped[str] = mapped_column(String(2), default="", server_default="")
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+
+
+class GestaoEmpresaPrefeitura(Base):
+    """Prefeituras onde uma empresa presta serviço (ex.: ISS) — seleção por empresa dentro do catálogo global
+    de `GestaoPrefeitura`, usada por `gestao_planejamento_service.gravar_e_gerar_prefeituras_empresa` para
+    montar o checklist de uma ocorrência `checklist_prefeituras` só com as cidades relevantes para aquela
+    empresa, em vez do cadastro inteiro. `empresa` é a mesma `chave` de `GestaoEmpresa`, sem FK (mesmo padrão
+    do resto do sistema)."""
+    __tablename__ = "gestao_empresa_prefeituras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    empresa: Mapped[str] = mapped_column(String(20), index=True)
+    prefeitura_id: Mapped[int] = mapped_column(ForeignKey("gestao_prefeituras.id", ondelete="CASCADE"))
+
+    __table_args__ = (UniqueConstraint("empresa", "prefeitura_id"),)
 
 
 class GestaoPerfil(_Auditoria, Base):
@@ -156,6 +188,24 @@ class GestaoEmpresaAtivExcecao(_Auditoria, Base):
     motivo: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
+class GestaoEmpresaParcelamento(_Auditoria, Base):
+    """Parcelamento de uma empresa para uma atividade (ex.: Parcelamento do Simples Nacional) — só
+    `total_parcelas`/`mes_inicio`, para a tela calcular quantas já foram pagas e quantas faltam sem exigir
+    atualização manual todo mês. Uma linha por (empresa, modelo); trocar de parcelamento (nº novo) edita a
+    mesma linha — não há necessidade de histórico aqui, diferente de `GestaoEmpresaAtivExcecao`."""
+    __tablename__ = "gestao_empresa_parcelamentos"
+    __table_args__ = (UniqueConstraint("empresa", "modelo_id", name="uq_gestao_empresa_parcelamentos"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    empresa: Mapped[str] = mapped_column(String(20), index=True)
+    empresa_nome: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    modelo_id: Mapped[int] = mapped_column(ForeignKey("gestao_ativ_modelos.id"), index=True)
+    numero_parcelamento: Mapped[str] = mapped_column(String(30), default="", server_default="")
+    total_parcelas: Mapped[int] = mapped_column(Integer)
+    mes_inicio: Mapped[str] = mapped_column(String(7))
+    observacoes: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
 # =================================================================================================
 # Fase 2 — Planejamento mensal + "De Acordo": um planejamento por competência (cobre todas as
 # empresas); itens são a prévia mutável (pré-aprovação); ocorrências só existem após a liberação —
@@ -205,7 +255,7 @@ class GestaoPlanejamentoItem(_Auditoria, Base):
     `UniqueConstraint` é a chave de idempotência: reexecutar a geração faz upsert, nunca duplica."""
     __tablename__ = "gestao_planejamento_itens"
     __table_args__ = (UniqueConstraint("planejamento_id", "modelo_id", "empresa", "competencia_referencia",
-                                        name="uq_gestao_planejamento_itens"),)
+                                        "estabelecimento_apelido", name="uq_gestao_planejamento_itens"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     planejamento_id: Mapped[int] = mapped_column(ForeignKey("gestao_planejamentos.id", ondelete="CASCADE"), index=True)
@@ -214,6 +264,8 @@ class GestaoPlanejamentoItem(_Auditoria, Base):
     empresa_nome: Mapped[str] = mapped_column(String(255), default="", server_default="")
     # Competência de origem da ocorrência — pode ser anterior ao mês planejado (trimestral/anual/deslocada).
     competencia_referencia: Mapped[str] = mapped_column(String(7))
+    # Snapshot (nunca FK, mesmo padrão de `empresa_nome`) — vazio, salvo quando o modelo é `por_estabelecimento`.
+    estabelecimento_apelido: Mapped[str] = mapped_column(String(60), default="", server_default="")
     prazo_legal_nominal: Mapped[str] = mapped_column(String(10), default="", server_default="")
     prazo_legal_efetivo: Mapped[str] = mapped_column(String(10), default="", server_default="")
     prazo_interno_nominal: Mapped[str] = mapped_column(String(10))
@@ -242,6 +294,7 @@ class GestaoOcorrencia(_Auditoria, Base):
     empresa: Mapped[str] = mapped_column(String(20), index=True)
     empresa_nome: Mapped[str] = mapped_column(String(255), default="", server_default="")
     competencia_referencia: Mapped[str] = mapped_column(String(7))
+    estabelecimento_apelido: Mapped[str] = mapped_column(String(60), default="", server_default="")
     prazo_legal_efetivo: Mapped[str] = mapped_column(String(10), default="", server_default="")
     prazo_interno_efetivo: Mapped[str] = mapped_column(String(10))
     responsavel: Mapped[str] = mapped_column(String(255), default="", server_default="", index=True)

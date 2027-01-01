@@ -20,6 +20,22 @@ export const ROTULO_VINCULO_LEGADO: Record<VinculoModuloLegado, string> = {
   atividade_fiscal: 'Atividade fiscal recorrente', processo_tramita: 'Processo Tramita', intimacao: 'Intimação fiscal',
 };
 
+// Vigência de modelo/perfil/exceção: a tela usa um seletor de mês (`AAAA-MM`), mas o backend guarda e compara
+// data completa (`AAAA-MM-DD`) — início vira o 1º dia do mês escolhido, fim vira o último (inclusivo).
+export function mesParaVigenciaInicio(mes: string): string {
+  return mes ? `${mes}-01` : '';
+}
+
+export function mesParaVigenciaFim(mes: string): string {
+  if (!mes) return '';
+  const [ano, m] = mes.split('-').map(Number);
+  return `${mes}-${String(new Date(ano, m, 0).getDate()).padStart(2, '0')}`;
+}
+
+export function vigenciaParaMes(data: string): string {
+  return data.slice(0, 7);
+}
+
 export type RegraVencimento =
   | { tipo: 'dia_fixo_mes'; dia: number; diaInexistente: 'ultimo_dia_mes' | 'bloquear'; ajuste: AjusteDiaNaoUtil }
   | { tipo: 'dia_util_mes'; n: number; aPartirDo: 'inicio' | 'fim' }
@@ -66,7 +82,14 @@ export interface AtivModelo {
   /** Deslocamento de mês (0 = mesmo mês da competência, 1 = mês seguinte, 2 = segundo mês seguinte…). */
   deslocamentoMesLegal: number; deslocamentoMesInterno: number;
   calendarioInternoId: string | null; calendarioLegalId: string | null; responsavelPadrao: string; revisorPadrao: string;
-  revisaoObrigatoria: boolean; evidenciaObrigatoria: boolean; referenciaNormativa: string; vinculoModuloLegado: VinculoModuloLegado;
+  revisaoObrigatoria: boolean; evidenciaObrigatoria: boolean;
+  /** Gera uma ocorrência por estabelecimento cadastrado da empresa (`gestao_empresa_estabelecimentos`), em vez
+   * de uma por empresa — obrigação entregue por filial (ex.: SPED ICMS/IPI). */
+  porEstabelecimento: boolean;
+  /** Monta o checklist da ocorrência a partir das prefeituras ativas, em vez do template fixo abaixo — ex.:
+   * Encerramento de ISS, uma linha por prefeitura, marcada manualmente conforme movimentou no mês. */
+  checklistPrefeituras: boolean;
+  referenciaNormativa: string; vinculoModuloLegado: VinculoModuloLegado;
   vigenciaInicio: string; vigenciaFim: string; ativo: boolean; checklist: ChecklistItem[]; dependencias: number[];
   alteradoEm: string | null; alteradoPor: string;
 }
@@ -76,7 +99,8 @@ export interface AtivModeloIn {
   periodicidade: PeriodicidadeCanonica; regraInterna: RegraVencimento; regraLegal: RegraVencimento | null;
   deslocamentoMesLegal: number; deslocamentoMesInterno: number;
   calendarioInternoId: string | null; calendarioLegalId: string | null; responsavelPadrao: string; revisorPadrao: string;
-  revisaoObrigatoria: boolean; evidenciaObrigatoria: boolean; referenciaNormativa: string; vinculoModuloLegado: VinculoModuloLegado;
+  revisaoObrigatoria: boolean; evidenciaObrigatoria: boolean; porEstabelecimento: boolean; checklistPrefeituras: boolean;
+  referenciaNormativa: string; vinculoModuloLegado: VinculoModuloLegado;
   vigenciaInicio: string; vigenciaFim: string; ativo: boolean; checklist: ChecklistItemIn[]; dependencias: DependenciaIn[];
 }
 
@@ -119,6 +143,30 @@ export interface EmpresaExcecao {
 }
 export type EmpresaExcecaoIn = SobrescritaAtividade & { modeloId: number; vigenciaInicio: string; vigenciaFim: string; motivo: string };
 
+export interface EmpresaInscricao {
+  id: number; empresa: string; uf: string; inscricao: string; vigenciaInicio: string; vigenciaFim: string;
+}
+export type EmpresaInscricaoIn = { uf: string; inscricao: string; vigenciaInicio: string; vigenciaFim: string };
+
+export interface EmpresaEstabelecimento { id: number; empresa: string; cnpj: string; uf: string; apelido: string; foccoEmpresaId: number | null }
+export type EmpresaEstabelecimentoIn = { cnpj: string; uf: string; apelido: string; foccoEmpresaId: number | null };
+
+/** `parcelasPagas`/`parcelasFaltam` vêm calculados do backend (mês inicial + total de parcelas × mês
+ * corrente) — nunca editados diretamente. */
+export interface EmpresaParcelamento {
+  id: number; empresa: string; empresaNome: string; modeloId: number; modeloNome: string;
+  numeroParcelamento: string; totalParcelas: number; mesInicio: string; parcelasPagas: number;
+  parcelasFaltam: number; observacoes: string;
+}
+export type EmpresaParcelamentoIn = {
+  modeloId: number; numeroParcelamento: string; totalParcelas: number; mesInicio: string; observacoes: string;
+};
+
+/** Catálogo global (não por empresa) — alimenta o checklist de modelos `checklistPrefeituras` (ex.: Encerramento de ISS). */
+export interface Prefeitura { id: number; nome: string; uf: string; ativa: boolean }
+export type PrefeituraIn = { nome: string; uf: string; ativa: boolean };
+export interface EmpresaPrefeiturasResultado { prefeituraIds: number[]; ocorrenciasAtualizadas: number }
+
 export interface ConflitoRegra { campo: string; perfilAId: number; perfilANome: string; perfilBId: number; perfilBNome: string }
 export interface PreVisualizacaoOcorrencia {
   competencia: string; prazoLegalNominal: string | null; prazoLegalEfetivo: string | null; prazoInternoNominal: string;
@@ -143,28 +191,34 @@ export interface PlanejamentoMensal {
 
 export interface PlanejamentoItem {
   id: number; modeloId: number; modeloNome: string; empresa: string; empresaNome: string;
-  competenciaReferencia: string; prazoLegalNominal: string; prazoLegalEfetivo: string;
+  competenciaReferencia: string; estabelecimentoApelido: string; prazoLegalNominal: string; prazoLegalEfetivo: string;
   prazoInternoNominal: string; prazoInternoEfetivo: string; responsavel: string; revisor: string;
   conflito: boolean; conflitoDetalhe: string; ajusteManual: boolean;
 }
 
 export interface AjusteItemIn { prazoInternoEfetivo?: string; prazoLegalEfetivo?: string; responsavel?: string; revisor?: string }
+export interface GerarComplementarIn { empresa?: string | null; modeloIds?: number[] }
+export interface PlanejamentoExclusaoResultado { ocorrenciasRemovidas: number; itensRemovidos: number }
 
 // ---------------------------------------------------------------- Fase 4: execução de ocorrências ----
 export type SituacaoOcorrencia =
-  | 'pendente' | 'em_andamento' | 'aguardando_cliente' | 'aguardando_setor' | 'em_revisao' | 'devolvida'
-  | 'concluida' | 'nao_aplicavel' | 'cancelada';
+  | 'pendente' | 'em_andamento' | 'aguardando_setor'
+  | 'pendente_liberacao' | 'concluida' | 'nao_aplicavel' | 'cancelada';
 export type RevisaoStatus = '' | 'pendente' | 'aceita' | 'recusada';
 
 export const ROTULO_SITUACAO_OCORRENCIA: Record<SituacaoOcorrencia, string> = {
-  pendente: 'Pendente', em_andamento: 'Em andamento', aguardando_cliente: 'Aguardando cliente',
-  aguardando_setor: 'Aguardando setor', em_revisao: 'Em revisão', devolvida: 'Devolvida', concluida: 'Concluída',
+  pendente: 'Pendente', em_andamento: 'Em andamento',
+  aguardando_setor: 'Aguardando setor',
+  pendente_liberacao: 'Pendente de liberação do gestor', concluida: 'Concluída',
   nao_aplicavel: 'Não se aplica', cancelada: 'Cancelada',
 };
 export const SITUACOES_OCORRENCIA: SituacaoOcorrencia[] = [
-  'pendente', 'em_andamento', 'aguardando_cliente', 'aguardando_setor', 'em_revisao', 'devolvida',
-  'concluida', 'nao_aplicavel', 'cancelada',
+  'pendente', 'em_andamento', 'aguardando_setor',
+  'pendente_liberacao', 'concluida', 'nao_aplicavel', 'cancelada',
 ];
+/** Para o select manual de transição de status — `pendente_liberacao` só é atingida automaticamente
+ * (tentando concluir com a última validação reprovada), nunca uma escolha manual. */
+export const SITUACOES_OCORRENCIA_SELECIONAVEIS = SITUACOES_OCORRENCIA.filter((s) => s !== 'pendente_liberacao');
 
 export interface ChecklistOcorrenciaItem {
   id: number; ordem: number; texto: string; obrigatorio: boolean; concluido: boolean; concluidoPor: string; concluidoEm: string | null;
@@ -181,9 +235,16 @@ export interface EvidenciaIn { descricao: string; referencia: string }
 
 export interface Ocorrencia {
   id: number; modeloId: number; modeloNome: string; empresa: string; empresaNome: string; competenciaReferencia: string;
+  estabelecimentoApelido: string;
   prazoLegalEfetivo: string; prazoInternoEfetivo: string; responsavel: string; revisor: string;
   situacao: SituacaoOcorrencia; revisaoStatus: RevisaoStatus; revisaoObrigatoria: boolean; evidenciaObrigatoria: boolean;
-  atrasada: boolean; concluidaEm: string | null; concluidaPor: string; observacao: string;
+  /** Só true quando o modelo tem regra ativa de `resultado_periodo_coerente` (hoje só o MIT) — controla se os
+   * seletores de "deu lucro/prejuízo" de IRPJ/CSLL aparecem na validação. */
+  usaResultadoPeriodo: boolean;
+  atrasada: boolean; concluidaEm: string | null; concluidaPor: string;
+  /** Concluída porque o gestor liberou uma validação reprovada (calculado, não editável). */
+  concluidaComRessalva: boolean;
+  observacao: string;
   checklist: ChecklistOcorrenciaItem[]; evidencias: Evidencia[]; dependencias: number[];
   alteradoEm: string | null; alteradoPor: string;
   /** "" = sem vínculo; senão, o módulo legado que sincroniza esta ocorrência (Fase 3) — conclusão feita lá. */

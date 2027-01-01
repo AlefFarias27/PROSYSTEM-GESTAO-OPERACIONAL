@@ -111,6 +111,12 @@ class AtivModelo(BaseModel):
     revisorPadrao: str
     revisaoObrigatoria: bool
     evidenciaObrigatoria: bool
+    # Gera uma ocorrência por estabelecimento (`gestao_empresa_estabelecimentos`) cadastrado da empresa, em vez
+    # de uma por empresa — obrigação entregue por filial (ex.: SPED ICMS/IPI).
+    porEstabelecimento: bool
+    # Monta o checklist da ocorrência a partir das prefeituras ativas (`GestaoPrefeitura`), em vez do template
+    # fixo — ex.: Encerramento de ISS, uma linha por prefeitura, marcada manualmente conforme movimentou no mês.
+    checklistPrefeituras: bool
     referenciaNormativa: str
     vinculoModuloLegado: str
     vigenciaInicio: str
@@ -140,6 +146,8 @@ class AtivModeloIn(_Entrada):
     revisorPadrao: Texto = ""
     revisaoObrigatoria: bool = False
     evidenciaObrigatoria: bool = False
+    porEstabelecimento: bool = False
+    checklistPrefeituras: bool = False
     referenciaNormativa: TextoLongo = ""
     vinculoModuloLegado: Literal["", "balancete", "certificado", "atividade_fiscal", "processo_tramita", "intimacao"] = ""
     vigenciaInicio: DataOpcional = ""
@@ -247,6 +255,55 @@ class EmpresaExcecaoIn(SobrescritaAtividade):
     motivo: TextoLongo = ""
 
 
+class EmpresaParcelamento(BaseModel):
+    """`parcelasPagas`/`parcelasFaltam` são calculados a partir de `mesInicio`/`totalParcelas` e do mês
+    corrente — nunca armazenados, para não exigir atualização manual todo mês."""
+    id: int
+    empresa: str
+    empresaNome: str
+    modeloId: int
+    modeloNome: str
+    numeroParcelamento: str
+    totalParcelas: int
+    mesInicio: str
+    parcelasPagas: int
+    parcelasFaltam: int
+    observacoes: str
+
+
+class EmpresaParcelamentoIn(_Entrada):
+    modeloId: int = Field(ge=1)
+    numeroParcelamento: Texto = ""
+    totalParcelas: int = Field(ge=1, le=999)
+    mesInicio: Competencia
+    observacoes: TextoLongo = ""
+
+
+class Prefeitura(BaseModel):
+    """Catálogo global (não por empresa) — alimenta o checklist de modelos `checklistPrefeituras` (ex.:
+    Encerramento de ISS)."""
+    id: int
+    nome: str
+    uf: str
+    ativa: bool
+
+
+class PrefeituraIn(_Entrada):
+    nome: Obrigatorio
+    uf: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2)] = ""
+    ativa: bool = True
+
+
+class EmpresaPrefeiturasIn(_Entrada):
+    prefeituraIds: list[int] = []
+    competencia: Competencia
+
+
+class EmpresaPrefeiturasResultado(BaseModel):
+    prefeituraIds: list[int]
+    ocorrenciasAtualizadas: int
+
+
 # ---------------------------------------------------------------- resolução de regra / pré-visualização ----
 class RegraResolvida(BaseModel):
     """Valor efetivo de um campo após aplicar a hierarquia modelo→perfil→empresa, com a origem (para a UI
@@ -304,6 +361,7 @@ class PlanejamentoItem(BaseModel):
     empresa: str
     empresaNome: str
     competenciaReferencia: str
+    estabelecimentoApelido: str
     prazoLegalNominal: str
     prazoLegalEfetivo: str
     prazoInternoNominal: str
@@ -327,6 +385,18 @@ class VersaoComplementarIn(_Entrada):
     motivo: Obrigatorio
 
 
+class GerarComplementarIn(_Entrada):
+    """Filtro opcional de `gerar_ocorrencias_complementares`: sem nada informado, varre todas as empresas e
+    atividades aplicáveis na competência — só cria o que ainda não existe."""
+    empresa: EmpresaChave | None = None
+    modeloIds: list[int] = []
+
+
+class PlanejamentoExclusaoResultado(BaseModel):
+    ocorrenciasRemovidas: int
+    itensRemovidos: int
+
+
 class AjusteItemIn(_Entrada):
     """Exceção pontual de uma ocorrência específica: sobrescreve prazo e/ou responsável só deste item."""
     prazoInternoEfetivo: str | None = None
@@ -337,8 +407,7 @@ class AjusteItemIn(_Entrada):
 
 # ---------------------------------------------------------------- Fase 4: execução de ocorrências ----
 SituacaoOcorrencia = Literal[
-    "pendente", "em_andamento", "aguardando_cliente", "aguardando_setor", "em_revisao", "devolvida",
-    "concluida", "nao_aplicavel", "cancelada",
+    "pendente", "em_andamento", "aguardando_setor", "pendente_liberacao", "concluida", "nao_aplicavel", "cancelada",
 ]
 RevisaoStatus = Literal["", "pendente", "aceita", "recusada"]
 
@@ -387,6 +456,7 @@ class Ocorrencia(BaseModel):
     empresa: str
     empresaNome: str
     competenciaReferencia: str
+    estabelecimentoApelido: str
     prazoLegalEfetivo: str
     prazoInternoEfetivo: str
     responsavel: str
@@ -395,9 +465,15 @@ class Ocorrencia(BaseModel):
     revisaoStatus: RevisaoStatus
     revisaoObrigatoria: bool
     evidenciaObrigatoria: bool
+    # True quando o modelo tem alguma regra ativa de `resultado_periodo_coerente` — só então a tela de
+    # validação mostra os seletores de "deu lucro/prejuízo" de IRPJ/CSLL (hoje só o MIT usa).
+    usaResultadoPeriodo: bool
     atrasada: bool
     concluidaEm: str | None
     concluidaPor: str
+    # True quando a conclusão só aconteceu porque o gestor liberou uma validação reprovada — calculado na
+    # leitura, nunca gravado (mesma filosofia de `atrasada`).
+    concluidaComRessalva: bool
     observacao: str
     vinculoModuloLegado: str  # "" = sem vínculo; senão, o módulo legado que sincroniza esta ocorrência (Fase 3)
     checklist: list[ChecklistOcorrenciaItem]

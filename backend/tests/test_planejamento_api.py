@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.database import SessionLocal
 from app.main import app
-from app.models.gestao_planejamento import GestaoOcorrencia
+from app.models.gestao_planejamento import GestaoOcorrencia, GestaoPlanejamento, GestaoPlanejamentoItem
 from app.schemas import SessionUser
 from app.schemas_gestao import EmpresaGestao
 from app.security.session import SESSION_COOKIE, assinar_sessao
@@ -47,7 +47,7 @@ def _usar_empresa(monkeypatch, chave: str) -> None:
 @pytest.fixture(scope="module")
 def jessica(cliente):
     permissoes = {t: "editar" for t in ("gestao", "utilitarios/gestao/cadastros", "utilitarios/gestao/catalogo",
-                                        "utilitarios/gestao/perfis", "gestao/planejamento")}
+                                        "utilitarios/gestao/perfis", "gestao/planejamento", "gestao/ocorrencias")}
     _dados(cliente.put("/api/acesso/usuarios/jessica-plan", json={"nome": "Jéssica", "modo": "tela", "permissoes": permissoes}))
     return _cliente("jessica-plan")
 
@@ -181,3 +181,197 @@ def test_excecao_aplicavel_false_remove_atividade_herdada_do_perfil(jessica, mon
     _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-02"}))
     itens2 = _dados(jessica.get(f"{PL}/2029-02/itens"))
     assert not any(i["empresa"] == "9077" for i in itens2)
+
+
+MODELO_BASE = {
+    "descricao": "", "departamento": "Fiscal", "tipo": "interna", "periodicidade": "mensal",
+    "regraInterna": REGRA_DIA_10, "regraLegal": None, "deslocamentoMesLegal": 0, "deslocamentoMesInterno": 1,
+    "calendarioInternoId": None, "calendarioLegalId": None, "revisorPadrao": "", "revisaoObrigatoria": False,
+    "evidenciaObrigatoria": False, "referenciaNormativa": "", "vinculoModuloLegado": "", "vigenciaInicio": "",
+    "vigenciaFim": "", "ativo": True, "checklist": [], "dependencias": [],
+}
+
+
+def test_modelo_por_estabelecimento_gera_um_item_por_estabelecimento(jessica, monkeypatch):
+    _usar_empresa(monkeypatch, "9078")
+    modelo = _dados(jessica.post(f"{B}/atividades-modelo", json={
+        **MODELO_BASE, "nome": "Atividade GER-8 por estabelecimento", "responsavelPadrao": "sandy", "porEstabelecimento": True,
+    }))
+    perfil = _dados(jessica.post(f"{B}/perfis", json={"nome": "Perfil GER-8", "descricao": "", "ativo": True}))
+    _dados(jessica.put(f"{B}/perfis/{perfil['id']}/atividades", json={"modeloId": modelo["id"]}))
+    _dados(jessica.put(f"{B}/empresas/9078/perfis", json={"perfilId": perfil["id"], "vigenciaInicio": "", "vigenciaFim": ""}))
+
+    # Sem nenhum estabelecimento cadastrado: nenhum item para este modelo.
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-03"}))
+    itens = _dados(jessica.get(f"{PL}/2029-03/itens"))
+    assert not any(i["modeloId"] == modelo["id"] for i in itens)
+
+    _dados(jessica.put(f"{B}/empresas/9078/estabelecimentos",
+                       json={"cnpj": "11111111000101", "uf": "CE", "apelido": "Matriz", "foccoEmpresaId": None}))
+    _dados(jessica.put(f"{B}/empresas/9078/estabelecimentos",
+                       json={"cnpj": "11111111000202", "uf": "MA", "apelido": "Filial", "foccoEmpresaId": None}))
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-03"}))
+    itens2 = _dados(jessica.get(f"{PL}/2029-03/itens"))
+    desta = [i for i in itens2 if i["modeloId"] == modelo["id"]]
+    assert len(desta) == 2
+    assert {i["estabelecimentoApelido"] for i in desta} == {"Matriz", "Filial"}
+
+
+def test_gerar_complementar_cria_so_o_que_falta_e_preserva_concluida(jessica, monkeypatch):
+    _usar_empresa(monkeypatch, "9079")
+    _cadastrar_atividade_vinculada(jessica, "9079", "GER-9", responsavel_padrao="sandy")
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-04"}))
+    _dados(jessica.post(f"{PL}/2029-04/submeter"))
+    _dados(jessica.post(f"{PL}/2029-04/aprovar", json={"observacao": ""}))
+    liberado = _dados(jessica.post(f"{PL}/2029-04/liberar"))
+    assert liberado["situacao"] == "liberado"
+    oid = next(o["id"] for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9079")
+    _dados(jessica.put(f"{B}/ocorrencias/{oid}/status", json={"situacao": "concluida", "observacao": ""}))
+
+    # Vincula uma atividade nova à mesma empresa DEPOIS do mês já liberado — o ciclo normal não pegaria mais isso.
+    _cadastrar_atividade_vinculada(jessica, "9079", "GER-9b", responsavel_padrao="sandy")
+    complementar = _dados(jessica.post(f"{PL}/2029-04/gerar-complementar", json={}))
+    assert complementar["situacao"] == "liberado"
+    itens_9079 = [i for i in _dados(jessica.get(f"{PL}/2029-04/itens")) if i["empresa"] == "9079"]
+    assert len(itens_9079) == 2
+    ocs = [o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9079"]
+    assert len(ocs) == 2
+    assert next(o for o in ocs if o["id"] == oid)["situacao"] == "concluida"  # não foi tocada
+
+    # Rodar de novo não duplica nem recria a concluída.
+    _dados(jessica.post(f"{PL}/2029-04/gerar-complementar", json={}))
+    assert len([i for i in _dados(jessica.get(f"{PL}/2029-04/itens")) if i["empresa"] == "9079"]) == 2
+
+
+def test_gerar_complementar_atualiza_pendente_e_preserva_outras_situacoes(jessica, monkeypatch):
+    _usar_empresa(monkeypatch, "9080")
+    modelo_id, _ = _cadastrar_atividade_vinculada(jessica, "9080", "GER-10", responsavel_padrao="sandy")
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-05"}))
+    _dados(jessica.post(f"{PL}/2029-05/submeter"))
+    _dados(jessica.post(f"{PL}/2029-05/aprovar", json={"observacao": ""}))
+    _dados(jessica.post(f"{PL}/2029-05/liberar"))
+    oc = next(o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9080")
+    assert oc["situacao"] == "pendente" and oc["responsavel"] == "sandy"
+
+    # "pendente": gerar-complementar atualiza no lugar (mesmo id) quando o catálogo muda.
+    _dados(jessica.put(f"{B}/atividades-modelo/{modelo_id}",
+                       json={**MODELO_BASE, "nome": "Atividade GER-10", "responsavelPadrao": "jonathan"}))
+    _dados(jessica.post(f"{PL}/2029-05/gerar-complementar", json={}))
+    oc2 = _dados(jessica.get(f"{B}/ocorrencias/{oc['id']}"))
+    assert oc2["id"] == oc["id"] and oc2["responsavel"] == "jonathan"
+
+    # "em_andamento": gerar-complementar nunca mexe (mesmo id, não recria).
+    _dados(jessica.put(f"{B}/ocorrencias/{oc['id']}/status", json={"situacao": "em_andamento", "observacao": ""}))
+    _dados(jessica.post(f"{PL}/2029-05/gerar-complementar", json={}))
+    ocs_9080 = [o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9080"]
+    assert len(ocs_9080) == 1
+    nova = ocs_9080[0]
+    assert nova["id"] == oc["id"] and nova["situacao"] == "em_andamento"
+
+    # "concluida": gerar-complementar nunca mexe.
+    _dados(jessica.put(f"{B}/ocorrencias/{nova['id']}/status", json={"situacao": "concluida", "observacao": ""}))
+    _dados(jessica.post(f"{PL}/2029-05/gerar-complementar", json={}))
+    ocs_final = [o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9080"]
+    assert len(ocs_final) == 1 and ocs_final[0]["id"] == nova["id"] and ocs_final[0]["situacao"] == "concluida"
+
+
+def test_gerar_complementar_remove_item_pendente_que_deixou_de_se_aplicar(jessica, monkeypatch):
+    """Mesma limpeza de `gerar_previa` (itens que saíram de candidatura), só que depois de liberado: uma
+    exceção pontual zera a candidatura da atividade pra esta empresa — a ocorrência "pendente" e o item viram
+    lixo e devem sumir sozinhos na próxima `gerar-complementar`, sem precisar de faxina manual."""
+    _usar_empresa(monkeypatch, "9101")
+    modelo_id, _ = _cadastrar_atividade_vinculada(jessica, "9101", "GER-11", responsavel_padrao="sandy")
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-06"}))
+    _dados(jessica.post(f"{PL}/2029-06/submeter"))
+    _dados(jessica.post(f"{PL}/2029-06/aprovar", json={"observacao": ""}))
+    _dados(jessica.post(f"{PL}/2029-06/liberar"))
+    oc = next(o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9101")
+    assert oc["situacao"] == "pendente"
+
+    _dados(jessica.put(f"{B}/empresas/9101/excecoes", json={"modeloId": modelo_id, "aplicavel": False, "motivo": "isenta",
+                                                            "vigenciaInicio": "", "vigenciaFim": ""}))
+    _dados(jessica.post(f"{PL}/2029-06/gerar-complementar", json={}))
+    assert not any(o["empresa"] == "9101" for o in _dados(jessica.get(f"{B}/ocorrencias")))
+    assert not any(i["empresa"] == "9101" for i in _dados(jessica.get(f"{PL}/2029-06/itens")))
+
+
+def test_gerar_complementar_preserva_ocorrencia_em_andamento_que_deixou_de_se_aplicar(jessica, monkeypatch):
+    """Trabalho real já registrado (em andamento, concluída, ...) nunca é apagado, mesmo a atividade tendo
+    deixado de se aplicar — só "pendente" (ou sem ocorrência) é seguro remover sozinho."""
+    _usar_empresa(monkeypatch, "9102")
+    modelo_id, _ = _cadastrar_atividade_vinculada(jessica, "9102", "GER-12", responsavel_padrao="sandy")
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2029-07"}))
+    _dados(jessica.post(f"{PL}/2029-07/submeter"))
+    _dados(jessica.post(f"{PL}/2029-07/aprovar", json={"observacao": ""}))
+    _dados(jessica.post(f"{PL}/2029-07/liberar"))
+    oc = next(o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9102")
+    _dados(jessica.put(f"{B}/ocorrencias/{oc['id']}/status", json={"situacao": "em_andamento", "observacao": ""}))
+
+    _dados(jessica.put(f"{B}/empresas/9102/excecoes", json={"modeloId": modelo_id, "aplicavel": False, "motivo": "isenta",
+                                                            "vigenciaInicio": "", "vigenciaFim": ""}))
+    _dados(jessica.post(f"{PL}/2029-07/gerar-complementar", json={}))
+    ocs = [o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9102"]
+    assert len(ocs) == 1 and ocs[0]["id"] == oc["id"] and ocs[0]["situacao"] == "em_andamento"
+    assert any(i["empresa"] == "9102" for i in _dados(jessica.get(f"{PL}/2029-07/itens")))
+
+
+def test_excluir_planejamento_apaga_competencia_e_bloqueia_com_trabalho_real(jessica, monkeypatch):
+    """"Apagar competência" remove prévia (sem ocorrência ainda) e, depois de liberado, prévia + ocorrências —
+    sempre que tudo ainda está "pendente"; com qualquer trabalho real registrado, bloqueia e não apaga nada.
+    Não assume ser a única empresa da competência: outras avulsas deste arquivo entram em toda geração — as
+    contagens comparam com o estado real do planejamento no banco, não um valor fixo."""
+    _usar_empresa(monkeypatch, "9104")
+    _cadastrar_atividade_vinculada(jessica, "9104", "GER-13", responsavel_padrao="sandy")
+
+    def _contagem() -> tuple[int, int]:
+        with SessionLocal() as db:
+            pl = db.query(GestaoPlanejamento).filter(GestaoPlanejamento.competencia == "2030-03").first()
+            if pl is None:
+                return 0, 0
+            itens = db.query(GestaoPlanejamentoItem).filter(GestaoPlanejamentoItem.planejamento_id == pl.id).all()
+            item_ids = [i.id for i in itens]
+            ocs = db.query(GestaoOcorrencia).filter(GestaoOcorrencia.planejamento_item_id.in_(item_ids)).all() if item_ids else []
+            return len(itens), len(ocs)
+
+    # Só prévia (nunca liberado) — sem ocorrência pra bloquear, apaga de cara.
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2030-03"}))
+    n_itens, n_ocs = _contagem()
+    assert n_itens >= 1 and n_ocs == 0
+    apagado = _dados(jessica.delete(f"{PL}/2030-03"))
+    assert apagado == {"ocorrenciasRemovidas": 0, "itensRemovidos": n_itens}
+    assert jessica.get(f"{PL}/2030-03").status_code == 404
+    assert _contagem() == (0, 0)
+
+    # Regenera do zero — a competência apagada não deixou resíduo.
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2030-03"}))
+    n_itens2, _ = _contagem()
+    assert n_itens2 == n_itens
+
+    # Libera (cria as ocorrências "pendente") e apaga de novo — ainda sem trabalho registrado.
+    _dados(jessica.post(f"{PL}/2030-03/submeter"))
+    _dados(jessica.post(f"{PL}/2030-03/aprovar", json={"observacao": ""}))
+    _dados(jessica.post(f"{PL}/2030-03/liberar"))
+    n_itens3, n_ocs3 = _contagem()
+    assert n_ocs3 == n_itens3 > 0
+    apagado2 = _dados(jessica.delete(f"{PL}/2030-03"))
+    assert apagado2 == {"ocorrenciasRemovidas": n_ocs3, "itensRemovidos": n_itens3}
+    assert jessica.get(f"{PL}/2030-03").status_code == 404
+    assert _contagem() == (0, 0)
+    assert not any(o["empresa"] == "9104" for o in _dados(jessica.get(f"{B}/ocorrencias")))
+
+    # Libera de novo e registra trabalho real numa ocorrência da 9104 — agora bloqueia, sem apagar nada.
+    _dados(jessica.post(f"{PL}/gerar", params={"competencia": "2030-03"}))
+    _dados(jessica.post(f"{PL}/2030-03/submeter"))
+    _dados(jessica.post(f"{PL}/2030-03/aprovar", json={"observacao": ""}))
+    _dados(jessica.post(f"{PL}/2030-03/liberar"))
+    oc = next(o for o in _dados(jessica.get(f"{B}/ocorrencias")) if o["empresa"] == "9104")
+    _dados(jessica.put(f"{B}/ocorrencias/{oc['id']}/status", json={"situacao": "em_andamento", "observacao": ""}))
+
+    n_itens4, n_ocs4 = _contagem()
+    r = jessica.delete(f"{PL}/2030-03")
+    assert r.status_code == 422 and "trabalho" in r.json()["detail"].lower()
+    assert jessica.get(f"{PL}/2030-03").status_code == 200
+    assert _contagem() == (n_itens4, n_ocs4)
+    assert any(o["id"] == oc["id"] for o in _dados(jessica.get(f"{B}/ocorrencias")))
+
+

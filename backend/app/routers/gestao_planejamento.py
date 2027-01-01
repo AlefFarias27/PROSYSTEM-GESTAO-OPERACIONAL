@@ -9,6 +9,10 @@
   POST /api/gestao/planejamento/{competencia}/devolver            aguardando_aprovacao -> em_ajuste
   POST /api/gestao/planejamento/{competencia}/liberar             aprovado -> liberado (cria as ocorrências)
   POST /api/gestao/planejamento/{competencia}/versao-complementar aprovado|liberado -> nova versão (snapshot)
+  POST /api/gestao/planejamento/{competencia}/gerar-complementar  cria só o que falta (empresa/atividades
+                                                                   opcionais) — não sobrescreve nada existente
+  DELETE /api/gestao/planejamento/{competencia}                   apaga a competência inteira (bloqueia se
+                                                                   houver ocorrência com trabalho registrado)
 """
 from typing import Annotated
 
@@ -18,7 +22,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.schemas import ApiResponse, SessionUser
 from app.schemas_gestao_planejamento import (
-    AjusteItemIn, AprovarIn, DevolverIn, PlanejamentoItem, PlanejamentoMensal, VersaoComplementarIn,
+    AjusteItemIn, AprovarIn, DevolverIn, GerarComplementarIn, PlanejamentoExclusaoResultado, PlanejamentoItem,
+    PlanejamentoMensal, VersaoComplementarIn,
 )
 from app.security.gate import usuario_logado
 from app.services import gestao_planejamento_service as svc
@@ -86,3 +91,15 @@ def liberar(competencia: Competencia, db: Session = Depends(get_db), u: SessionU
 def versao_complementar(body: VersaoComplementarIn, competencia: Competencia, db: Session = Depends(get_db),
                         u: SessionUser = Depends(usuario_logado)):
     return ApiResponse(data=_executa(svc.criar_versao_complementar, db, competencia, body.motivo, gs.login(u)))
+
+
+@router.post("/{competencia}/gerar-complementar", response_model=ApiResponse[PlanejamentoMensal])
+def gerar_complementar(body: GerarComplementarIn, competencia: Competencia, db: Session = Depends(get_db),
+                       u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.gerar_ocorrencias_complementares, db, competencia, gs.login(u),
+                                      body.empresa, body.modeloIds or None))
+
+
+@router.delete("/{competencia}", response_model=ApiResponse[PlanejamentoExclusaoResultado])
+def excluir(competencia: Competencia, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.excluir_planejamento, db, competencia))
