@@ -139,7 +139,7 @@ def test_validacao_aprovada_libera_conclusao(pessoas, monkeypatch):
     assert concluida["situacao"] == "concluida"
 
 
-def test_validacao_reprovada_bloqueia_ate_gestor_liberar(pessoas, monkeypatch):
+def test_validacao_reprovada_fica_pendente_liberacao_ate_gestor_aprovar(pessoas, monkeypatch):
     _usar_empresa(monkeypatch, "9098")
     monkeypatch.setattr(extracao, "extrair_pdf", lambda conteudo, campos: {"total_apurado": Decimal("0.00")})
     oid = _cadastrar_mit(pessoas["jessica"], "9098", "2031-06", "REPROVA")
@@ -152,8 +152,9 @@ def test_validacao_reprovada_bloqueia_ate_gestor_liberar(pessoas, monkeypatch):
     assert execucao["resultadoGeral"] == "reprovado"
     assert execucao["itens"][0]["status"] == "erro"
 
-    r = pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "concluida"})
-    assert r.status_code == 422 and "reprovada" in r.json()["detail"].lower()
+    # Tentar concluir não bloqueia mais — fica pendente de liberação do gestor.
+    pendente = _dados(pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "concluida"}))
+    assert pendente["situacao"] == "pendente_liberacao" and pendente["concluidaPor"] == "sandy-mit"
 
     # Só o gestor libera a exceção.
     assert pessoas["sandy"].post(f"{OC}/{oid}/evidencias/{eid}/validacoes/{execucao['id']}/liberar",
@@ -162,8 +163,36 @@ def test_validacao_reprovada_bloqueia_ate_gestor_liberar(pessoas, monkeypatch):
                                               json={"motivo": "Confirmado com o cliente"}))
     assert liberada["liberadoPor"] == "jessica-mit" and liberada["liberadoMotivo"] == "Confirmado com o cliente"
 
-    concluida = _dados(pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "concluida"}))
-    assert concluida["situacao"] == "concluida"
+    # Aprovar já conclui de fato — com a ressalva marcada.
+    concluida = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert concluida["situacao"] == "concluida" and concluida["concluidaPor"] == "sandy-mit"
+    assert concluida["concluidaComRessalva"] is True
+
+
+def test_validacao_reprovada_gestor_recusa_volta_pendente(pessoas, monkeypatch):
+    _usar_empresa(monkeypatch, "9100")
+    monkeypatch.setattr(extracao, "extrair_pdf", lambda conteudo, campos: {"total_apurado": Decimal("0.00")})
+    oid = _cadastrar_mit(pessoas["jessica"], "9100", "2031-08", "RECUSA")
+    ev = _dados(pessoas["sandy"].post(f"{OC}/{oid}/evidencias", json={"descricao": "MIT competência", "referencia": ""}))
+    eid = ev["evidencias"][-1]["id"]
+    _anexar(pessoas["sandy"], oid, eid, tipo="mit_xml_RECUSA", conteudo=_XML_COM_DEBITO, nome="mit.xml")
+    _anexar(pessoas["sandy"], oid, eid, tipo="mit_pdf_RECUSA", conteudo=b"pdf-fake", nome="mit.pdf")
+
+    execucao = _dados(pessoas["sandy"].post(f"{OC}/{oid}/evidencias/{eid}/validar"))
+    assert execucao["resultadoGeral"] == "reprovado"
+
+    pendente = _dados(pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "concluida"}))
+    assert pendente["situacao"] == "pendente_liberacao"
+
+    assert pessoas["sandy"].post(f"{OC}/{oid}/evidencias/{eid}/validacoes/{execucao['id']}/recusar",
+                                 json={"motivo": "Documento não confere"}).status_code == 403
+    recusada = _dados(pessoas["jessica"].post(f"{OC}/{oid}/evidencias/{eid}/validacoes/{execucao['id']}/recusar",
+                                              json={"motivo": "Documento não confere"}))
+    assert recusada["liberadoPor"] == ""
+
+    voltou = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert voltou["situacao"] == "pendente" and voltou["concluidaComRessalva"] is False
+    assert "Documento não confere" in voltou["observacao"]
 
 
 def test_xml_corrompido_nao_trava_vira_nao_verificado(pessoas, monkeypatch):

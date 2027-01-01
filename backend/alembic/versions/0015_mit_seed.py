@@ -53,7 +53,7 @@ _CAMPOS_XML = [
 _CAMPOS_PDF = [
     ("razao_social", "Razão social", "texto", "- CNPJ:", "antes", 1),
     ("cnpj", "CNPJ", "texto", "CNPJ:", "abaixo", 2),
-    ("periodo_apuracao", "Período da apuração", "texto", "Período da Apuração:", "abaixo", 3),
+    ("periodo_apuracao", "Período da apuração", "data_mes_extenso", "Período da Apuração:", "abaixo", 3),
     ("identificador", "Identificador (ID) do MIT", "texto", "ID:", "", 4),
     ("data_encerramento", "Data de encerramento", "data_aaaammdd", "Encerrada em", "", 5),
     ("pendencias", "Sem pendências impeditivas", "flag_presente", "Sem pendências impeditivas", "", 6),

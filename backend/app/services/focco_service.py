@@ -6,9 +6,12 @@
   descrição e o reduzido de lá), já agrupadas como acima.
 Levanta FonteFoccoError com o Focco fora do ar ou sem configuração. Nada é gravado no Focco.
 """
+import calendar
 import threading
 import time
 from collections.abc import Callable
+from datetime import date
+from decimal import Decimal
 from typing import TypeVar
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -102,3 +105,95 @@ def plano(atualizar: bool = False) -> list[ContaFoccoPlano]:
         except SQLAlchemyError as exc:
             raise FonteFoccoError(f"Falha ao ler o plano de contas no Focco: {detalhe_oracle(exc)}") from exc
     return _guardado("plano", atualizar, ler)
+
+
+def apuracao_icms_mensal(focco_empresa_id: int, competencia: str) -> dict[str, float]:
+    """Livro de Apuração do ICMS (linhas 01/05/13/14 — débito, crédito, a recolher e saldo credor a
+    transportar) de UM estabelecimento do Focco (`TEMPRESAS.ID`) numa competência `AAAA-MM`. Sem cache
+    (chamado pontualmente, uma vez por validação) — fórmula validada célula a célula contra o RFIS0304 real
+    (ver QUERY/FISCAL/CONFERENCIA_ICMS no db_consulta)."""
+    ano, mes = int(competencia[:4]), int(competencia[5:7])
+    dt_ini = date(ano, mes, 1)
+    dt_fim = date(ano, mes, calendar.monthrange(ano, mes)[1])
+    try:
+        with engine_focco().connect() as conn:
+            r = focco.apuracao_icms(conn, focco_empresa_id, dt_ini, dt_fim)
+    except SQLAlchemyError as exc:
+        raise FonteFoccoError(f"Falha ao ler a apuração de ICMS no Focco: {detalhe_oracle(exc)}") from exc
+    l1, l5, l9 = r["L1"], r["L5"], r["L9"]
+    l2, l3, l6, l7, l12 = r["L2"], r["L3"], r["L6"], r["L7"], r["L12"]
+    l4, l8 = l1 + l2 + l3, l5 + l6 + l7
+    l10 = l8 + l9
+    l11 = max(l4 - l10, Decimal("0"))
+    l13 = max(l11 - l12, Decimal("0"))
+    l14 = max(l10 - l4, Decimal("0"))
+    return {"debito": float(l1), "credito": float(l5), "recolher": float(l13), "saldo_credor": float(l14)}
+
+
+def apuracao_ipi_mensal(focco_empresa_id: int, competencia: str) -> dict[str, float]:
+    """Livro de Apuração do IPI (débito, crédito, saldo credor apurado e saldo devedor a recolher) de UM
+    estabelecimento do Focco (`TEMPRESAS.ID`) numa competência `AAAA-MM`. Sem cache — fórmula validada
+    contra 2 recibos reais (Matriz 11/2026 e Filial Atacadista 10/2026). As linhas "débito"/"crédito" do
+    recibo são só o valor operacional do mês (sem ajustes do fiscal nem saldo anterior) — os ajustes e o
+    saldo anterior só entram no "saldo credor apurado"/"a recolher" finais, nunca nas linhas de débito/
+    crédito em si."""
+    ano, mes = int(competencia[:4]), int(competencia[5:7])
+    dt_ini = date(ano, mes, 1)
+    dt_fim = date(ano, mes, calendar.monthrange(ano, mes)[1])
+    try:
+        with engine_focco().connect() as conn:
+            r = focco.apuracao_ipi(conn, focco_empresa_id, dt_ini, dt_fim)
+    except SQLAlchemyError as exc:
+        raise FonteFoccoError(f"Falha ao ler a apuração de IPI no Focco: {detalhe_oracle(exc)}") from exc
+    debito_total = r["debito"] + r["ajuste_debito"]
+    credito_total = r["credito"] + r["ajuste_credito"] + r["saldo_anterior"]
+    saldo_credor = max(credito_total - debito_total, Decimal("0"))
+    saldo_devedor = max(debito_total - credito_total, Decimal("0"))
+    return {"debito": float(r["debito"]), "credito": float(r["credito"]),
+            "saldo_credor": float(saldo_credor), "recolher": float(saldo_devedor)}
+
+
+def faturamento_anual(empr_ids: tuple[int, ...], ano: int, atualizar: bool = False) -> float:
+    """Receita bruta de vendas de um grupo de empresas (`EMPR_ID`, todas as da mesma raiz de CNPJ) num
+    ano-calendário — mesma métrica do relatório oficial Focco "Faturamento" (produto/revenda/sucata/
+    serviço/industrialização/frete). Cache de 10 min, mesma política das demais leituras."""
+    chave = f"faturamento:{','.join(str(i) for i in sorted(empr_ids))}:{ano}"
+
+    def ler() -> float:
+        try:
+            with engine_focco().connect() as conn:
+                return focco.faturamento_anual(conn, list(empr_ids), ano)
+        except SQLAlchemyError as exc:
+            raise FonteFoccoError(f"Falha ao ler o faturamento no Focco: {detalhe_oracle(exc)}") from exc
+
+    return _guardado(chave, atualizar, ler)
+
+
+def faturamento_mensal(empr_ids: tuple[int, ...], ano: int, mes: int, atualizar: bool = False) -> float:
+    """Mesma métrica de `faturamento_anual`, só que num único mês (`AAAA-MM`) — usado para conferir a Receita
+    Bruta Auferida declarada no PGDAS-D (Simples Nacional). Cache de 10 min."""
+    chave = f"faturamento_mes:{','.join(str(i) for i in sorted(empr_ids))}:{ano}-{mes:02d}"
+
+    def ler() -> float:
+        try:
+            with engine_focco().connect() as conn:
+                return focco.faturamento_mensal(conn, list(empr_ids), ano, mes)
+        except SQLAlchemyError as exc:
+            raise FonteFoccoError(f"Falha ao ler o faturamento no Focco: {detalhe_oracle(exc)}") from exc
+
+    return _guardado(chave, atualizar, ler)
+
+
+def apuracao_pis_cofins_mensal(empr_ids: tuple[int, ...], ano: int, mes: int, atualizar: bool = False) -> dict[str, float]:
+    """Valor a recolher de PIS e de COFINS (chaves `"PIS"`/`"COFINS"`) de um grupo de empresas no mês —
+    réplica do relatório oficial Focco "Apuração PIS/COFINS". Cache de 10 min."""
+    chave = f"piscofins:{','.join(str(i) for i in sorted(empr_ids))}:{ano}-{mes:02d}"
+
+    def ler() -> dict[str, float]:
+        try:
+            with engine_focco().connect() as conn:
+                return focco.apuracao_pis_cofins_mensal(conn, list(empr_ids), ano, mes)
+        except SQLAlchemyError as exc:
+            raise FonteFoccoError(f"Falha ao ler a apuração de PIS/COFINS no Focco: {detalhe_oracle(exc)}") from exc
+
+    return _guardado(chave, atualizar, ler)

@@ -10,6 +10,15 @@ documentar em `docs/gestao-api.md` quando o módulo estabilizar.
   GET/PUT/DELETE /api/gestao/empresas/{empresa}/perfis[/{rid}]   empresa ↔ perfil, com vigência
   PUT /api/gestao/empresas/{empresa}/perfis/{rid}/decisao        confirma ou rejeita um vínculo pendente
   GET/PUT/DELETE /api/gestao/empresas/{empresa}/excecoes[/{rid}] exceção pontual da empresa para uma atividade
+  GET/PUT/DELETE /api/gestao/empresas/{empresa}/inscricoes[/{rid}] inscrição estadual por UF
+  GET/PUT/DELETE /api/gestao/empresas/{empresa}/estabelecimentos[/{rid}] CNPJ completo por filial
+  GET/PUT/DELETE /api/gestao/empresas/{empresa}/responsaveis[/{rid}]    responsável (pessoa) pela empresa, com vigência
+  GET/PUT/DELETE /api/gestao/empresas/{empresa}/parametrizacao-tributaria[/{rid}] regime do MIT por ano
+  GET/PUT/DELETE /api/gestao/codigos-receita[/{rid}]            catálogo global de código de receita esperado
+  GET/PUT/DELETE /api/gestao/empresas/{empresa}/codigo-receita-excecoes[/{rid}] override pontual por tributo
+  GET/PUT/DELETE /api/gestao/empresas/{empresa}/parcelamentos[/{rid}] parcelamento (total/mês inicial) por atividade
+  GET/PUT/DELETE /api/gestao/prefeituras[/{rid}]                 catálogo global de prefeituras (checklist do ISS)
+  GET/PUT /api/gestao/empresas/{empresa}/prefeituras             seleção de prefeituras da empresa + gera o checklist
 """
 from typing import Annotated
 
@@ -18,15 +27,31 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas import ApiResponse, SessionUser
-from app.schemas_gestao import EmpresaGestao, EmpresaIn
+from app.schemas_gestao import (
+    EmpresaEstabelecimento,
+    EmpresaEstabelecimentoIn,
+    EmpresaGestao,
+    EmpresaIn,
+    EmpresaInscricao,
+    EmpresaInscricaoIn,
+)
 from app.schemas_gestao_planejamento import (
-    AtivModelo, AtivModeloIn, DecisaoPerfilIn, EmpresaExcecao, EmpresaExcecaoIn, EmpresaPerfil, EmpresaPerfilIn,
-    Perfil, PerfilAtividade, PerfilAtividadeIn, PerfilIn, PreVisualizacaoOcorrencia,
+    AtivModelo, AtivModeloIn, DecisaoPerfilIn, EmpresaExcecao, EmpresaExcecaoIn, EmpresaParcelamento,
+    EmpresaParcelamentoIn, EmpresaPerfil, EmpresaPerfilIn, EmpresaPrefeiturasIn, EmpresaPrefeiturasResultado,
+    Perfil, PerfilAtividade, PerfilAtividadeIn, PerfilIn, Prefeitura, PrefeituraIn, PreVisualizacaoOcorrencia,
+)
+from app.schemas_gestao_setor import EmpresaResponsavel, EmpresaResponsavelIn
+from app.schemas_gestao_tributario import (
+    CodigoReceita, CodigoReceitaIn, EmpresaCodigoReceitaExcecao, EmpresaCodigoReceitaExcecaoIn,
+    ParametrizacaoTributaria, ParametrizacaoTributariaIn,
 )
 from app.security.gate import usuario_logado
 from app.services import gestao_catalogo_service as svc
 from app.services import gestao_empresas_service as emp_svc
+from app.services import gestao_planejamento_service as plan_svc
 from app.services import gestao_service as gs
+from app.services import gestao_setor_service as setor_svc
+from app.services import gestao_tributario_service as trib_svc
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
 router = APIRouter(prefix="/api/gestao", tags=["gestao-catalogo"])
@@ -175,3 +200,144 @@ def gravar_empresa_excecao(body: EmpresaExcecaoIn, empresa: Empresa, db: Session
 @router.delete("/empresas/{empresa}/excecoes/{rid}", response_model=ApiResponse[list[EmpresaExcecao]])
 def excluir_empresa_excecao(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
     return ApiResponse(data=_executa(svc.excluir_empresa_excecao, db, empresa, rid))
+
+
+@router.get("/empresas/{empresa}/inscricoes", response_model=ApiResponse[list[EmpresaInscricao]])
+def listar_empresa_inscricoes(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=emp_svc.listar_inscricoes(db, empresa))
+
+
+@router.put("/empresas/{empresa}/inscricoes", response_model=ApiResponse[list[EmpresaInscricao]])
+def gravar_empresa_inscricao(body: EmpresaInscricaoIn, empresa: Empresa, db: Session = Depends(get_db),
+                             u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(emp_svc.gravar_inscricao, db, empresa, body, gs.login(u)))
+
+
+@router.delete("/empresas/{empresa}/inscricoes/{rid}", response_model=ApiResponse[list[EmpresaInscricao]])
+def excluir_empresa_inscricao(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(emp_svc.excluir_inscricao, db, empresa, rid))
+
+
+@router.get("/empresas/{empresa}/estabelecimentos", response_model=ApiResponse[list[EmpresaEstabelecimento]])
+def listar_empresa_estabelecimentos(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=emp_svc.listar_estabelecimentos(db, empresa))
+
+
+@router.put("/empresas/{empresa}/estabelecimentos", response_model=ApiResponse[list[EmpresaEstabelecimento]])
+def gravar_empresa_estabelecimento(body: EmpresaEstabelecimentoIn, empresa: Empresa, db: Session = Depends(get_db),
+                                   u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(emp_svc.gravar_estabelecimento, db, empresa, body, gs.login(u)))
+
+
+@router.delete("/empresas/{empresa}/estabelecimentos/{rid}", response_model=ApiResponse[list[EmpresaEstabelecimento]])
+def excluir_empresa_estabelecimento(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(emp_svc.excluir_estabelecimento, db, empresa, rid))
+
+
+@router.get("/empresas/{empresa}/responsaveis", response_model=ApiResponse[list[EmpresaResponsavel]])
+def listar_empresa_responsaveis(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=setor_svc.listar_responsaveis_empresa(db, empresa))
+
+
+@router.put("/empresas/{empresa}/responsaveis", response_model=ApiResponse[list[EmpresaResponsavel]])
+def gravar_empresa_responsavel(body: EmpresaResponsavelIn, empresa: Empresa, db: Session = Depends(get_db),
+                               u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(setor_svc.gravar_responsavel_empresa, db, empresa, body, gs.login(u)))
+
+
+@router.delete("/empresas/{empresa}/responsaveis/{rid}", response_model=ApiResponse[list[EmpresaResponsavel]])
+def excluir_empresa_responsavel(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(setor_svc.excluir_responsavel_empresa, db, empresa, rid))
+
+
+@router.get("/empresas/{empresa}/parametrizacao-tributaria", response_model=ApiResponse[list[ParametrizacaoTributaria]])
+def listar_parametrizacoes(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=trib_svc.listar_parametrizacoes(db, empresa))
+
+
+@router.put("/empresas/{empresa}/parametrizacao-tributaria", response_model=ApiResponse[list[ParametrizacaoTributaria]])
+def gravar_parametrizacao(body: ParametrizacaoTributariaIn, empresa: Empresa, db: Session = Depends(get_db),
+                           u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(trib_svc.gravar_parametrizacao, db, empresa, body, gs.login(u)))
+
+
+@router.delete("/empresas/{empresa}/parametrizacao-tributaria/{rid}",
+               response_model=ApiResponse[list[ParametrizacaoTributaria]])
+def excluir_parametrizacao(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(trib_svc.excluir_parametrizacao, db, empresa, rid))
+
+
+@router.get("/codigos-receita", response_model=ApiResponse[list[CodigoReceita]])
+def listar_codigos_receita(db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=trib_svc.listar_codigos_receita(db))
+
+
+@router.put("/codigos-receita/{rid}", response_model=ApiResponse[list[CodigoReceita]])
+def gravar_codigo_receita(body: CodigoReceitaIn, rid: int = Path(ge=0), db: Session = Depends(get_db),
+                           u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(trib_svc.gravar_codigo_receita, db, rid, body, gs.login(u)))
+
+
+@router.delete("/codigos-receita/{rid}", response_model=ApiResponse[list[CodigoReceita]])
+def excluir_codigo_receita(rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(trib_svc.excluir_codigo_receita, db, rid))
+
+
+@router.get("/empresas/{empresa}/codigo-receita-excecoes", response_model=ApiResponse[list[EmpresaCodigoReceitaExcecao]])
+def listar_excecoes_codigo_receita(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=trib_svc.listar_excecoes_codigo_receita(db, empresa))
+
+
+@router.put("/empresas/{empresa}/codigo-receita-excecoes", response_model=ApiResponse[list[EmpresaCodigoReceitaExcecao]])
+def gravar_excecao_codigo_receita(body: EmpresaCodigoReceitaExcecaoIn, empresa: Empresa,
+                                   db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(trib_svc.gravar_excecao_codigo_receita, db, empresa, body, gs.login(u)))
+
+
+@router.delete("/empresas/{empresa}/codigo-receita-excecoes/{rid}",
+               response_model=ApiResponse[list[EmpresaCodigoReceitaExcecao]])
+def excluir_excecao_codigo_receita(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(trib_svc.excluir_excecao_codigo_receita, db, empresa, rid))
+
+
+@router.get("/empresas/{empresa}/parcelamentos", response_model=ApiResponse[list[EmpresaParcelamento]])
+def listar_empresa_parcelamentos(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=svc.listar_empresa_parcelamentos(db, empresa))
+
+
+@router.put("/empresas/{empresa}/parcelamentos", response_model=ApiResponse[list[EmpresaParcelamento]])
+def gravar_empresa_parcelamento(body: EmpresaParcelamentoIn, empresa: Empresa, db: Session = Depends(get_db),
+                                u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.gravar_empresa_parcelamento, db, empresa, body, gs.login(u)))
+
+
+@router.delete("/empresas/{empresa}/parcelamentos/{rid}", response_model=ApiResponse[list[EmpresaParcelamento]])
+def excluir_empresa_parcelamento(empresa: Empresa, rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.excluir_empresa_parcelamento, db, empresa, rid))
+
+
+@router.get("/prefeituras", response_model=ApiResponse[list[Prefeitura]])
+def listar_prefeituras(db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=svc.listar_prefeituras(db))
+
+
+@router.put("/prefeituras/{rid}", response_model=ApiResponse[list[Prefeitura]])
+def gravar_prefeitura(body: PrefeituraIn, rid: int = Path(ge=0), db: Session = Depends(get_db),
+                       u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.gravar_prefeitura, db, rid, body, gs.login(u)))
+
+
+@router.delete("/prefeituras/{rid}", response_model=ApiResponse[list[Prefeitura]])
+def excluir_prefeitura(rid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.excluir_prefeitura, db, rid))
+
+
+@router.get("/empresas/{empresa}/prefeituras", response_model=ApiResponse[list[int]])
+def listar_empresa_prefeituras(empresa: Empresa, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=plan_svc.listar_prefeituras_empresa(db, empresa))
+
+
+@router.put("/empresas/{empresa}/prefeituras", response_model=ApiResponse[EmpresaPrefeiturasResultado])
+def gravar_empresa_prefeituras(body: EmpresaPrefeiturasIn, empresa: Empresa, db: Session = Depends(get_db),
+                                _u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(plan_svc.gravar_e_gerar_prefeituras_empresa, db, empresa, body.prefeituraIds, body.competencia))

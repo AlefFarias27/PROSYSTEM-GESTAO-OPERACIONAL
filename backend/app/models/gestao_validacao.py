@@ -47,6 +47,9 @@ class GestaoTipoDocumentoCampo(Base):
     repeticao_xpath: Mapped[str] = mapped_column(String(300), default="", server_default="")
     rotulo_ancora: Mapped[str] = mapped_column(String(160), default="", server_default="")
     captura: Mapped[str] = mapped_column(String(20), default="", server_default="")  # mesma_linha|linha_seguinte|proximo_valor_moeda
+    # Só quando captura="area" (campo mapeado por seleção de quadro, rótulo + valor em várias linhas):
+    # {"x0","x1","top","bottom" (deslocamento relativo à posição do rótulo achado), "juncao": "com_espaco"|"sem_espaco"}.
+    area_relativa_json: Mapped[str] = mapped_column(Text, default="", server_default="")
     pagina: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ordem: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
@@ -118,18 +121,6 @@ class GestaoMitCodigo(_Auditoria, Base):
     significado: Mapped[str] = mapped_column(String(255))
     regime_relacionado: Mapped[str] = mapped_column(String(30), default="", server_default="")
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
-
-
-class GestaoMitContaTributo(_Auditoria, Base):
-    """Qual conta do plano de contas (Focco) é "a recolher" de um tributo, por empresa (`''` = geral) — usado
-    no cruzamento com o fechamento do balancete (check E4). Sem linha para a empresa+tributo: NÃO VERIFICADO."""
-    __tablename__ = "gestao_mit_conta_tributo"
-    __table_args__ = (UniqueConstraint("empresa", "tributo", name="uq_gestao_mit_conta_tributo"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    empresa: Mapped[str] = mapped_column(String(20), default="", server_default="")
-    tributo: Mapped[str] = mapped_column(String(30))
-    conta: Mapped[str] = mapped_column(String(20))
 
 
 class GestaoMitPrazo(_Auditoria, Base):

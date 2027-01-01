@@ -1,8 +1,10 @@
 """Orquestração do motor de validação: pega os anexos já enviados numa evidência, extrai os campos (via
 `gestao_extracao_service`), monta o `Contexto` (cadastro da empresa, mapeamentos MIT, execuções anteriores)
 e roda as regras ativas do modelo (via `gestao_regras_service`), gravando `GestaoValidacaoExecucao` +
-`GestaoValidacaoItem`. `_bloqueios_para_concluir` (em `gestao_execucao_service.py`) usa o resultado para
-travar a conclusão enquanto a última execução estiver reprovada e não liberada pelo gestor.
+`GestaoValidacaoItem`. Enquanto a última execução estiver reprovada e não liberada, tentar concluir a
+ocorrência (`gestao_execucao_service.transicionar_status`) não bloqueia: manda para a situação
+`pendente_liberacao`. Daqui, `liberar_excecao` (gestor aprova) conclui de verdade, e `recusar_liberacao`
+(gestor nega) devolve a ocorrência para `pendente`.
 """
 from datetime import datetime, timezone
 from typing import Any
@@ -10,19 +12,22 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.gestao import GestaoEmpresa
+from app.models.gestao import GestaoEmpresa, GestaoEmpresaEstabelecimento, GestaoEmpresaInscricao
 from app.models.gestao_planejamento import GestaoAnexo, GestaoEvidencia, GestaoOcorrencia
+from app.models.gestao_tributario import GestaoCodigoReceita, GestaoEmpresaCodigoReceitaExcecao
 from app.models.gestao_validacao import (
-    GestaoMitCodigo, GestaoMitContaTributo, GestaoMitPrazo, GestaoRegraValidacao, GestaoTipoDocumento,
+    GestaoMitCodigo, GestaoMitPrazo, GestaoRegraValidacao, GestaoTipoDocumento,
     GestaoTipoDocumentoCampo, GestaoValidacaoExecucao, GestaoValidacaoItem,
 )
 from app.schemas import SessionUser
 from app.schemas_gestao_validacao import ValidacaoExecucao, ValidacaoItem
+from app.services import focco_service
 from app.services import gestao_armazenamento_service as armazenamento
 from app.services import gestao_execucao_service as exec_svc
 from app.services import gestao_extracao_service as extracao
 from app.services import gestao_regras_service as regras_svc
 from app.services import gestao_service as gs
+from app.services import gestao_tributario_service as trib_svc
 from app.services.gestao_execucao_service import SemPermissao
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
@@ -53,6 +58,8 @@ def _ultimo_anexo(db: Session, evidencia_id: int, tipo_documento_codigo: str) ->
 def _extrair(tipo: GestaoTipoDocumento, campos: list[GestaoTipoDocumentoCampo], conteudo: bytes) -> dict[str, Any]:
     if tipo.formato == "xml":
         return extracao.extrair_xml(conteudo, campos)
+    if tipo.formato == "json":
+        return extracao.extrair_json(conteudo, campos)
     return extracao.extrair_pdf(conteudo, campos)
 
 
@@ -76,8 +83,115 @@ def _codigos(db: Session) -> dict[tuple[str, str], dict[str, str]]:
     return saida
 
 
-def _conta_tributo(db: Session) -> dict[tuple[str, str], str]:
-    return {(c.empresa, c.tributo): c.conta for c in db.execute(select(GestaoMitContaTributo)).scalars()}
+def _parametrizacao_tributaria(db: Session, empresa: str, competencia: str) -> dict[str, str] | None:
+    r = trib_svc.resolver_parametrizacao_vigente(db, empresa, competencia)
+    if r is None:
+        return None
+    return {
+        "tributacaoLucro": r.tributacao_lucro, "enquadramento": r.enquadramento_lucro_real,
+        "regimePisCofins": r.regime_pis_cofins, "ano": str(r.ano_calendario),
+    }
+
+
+def _codigos_receita(db: Session) -> tuple[dict[tuple[str, str, str, str, str], str], dict[str, set[str]]]:
+    catalogo: dict[tuple[str, str, str, str, str], str] = {}
+    por_tributo: dict[str, set[str]] = {}
+    for r in db.execute(select(GestaoCodigoReceita).where(GestaoCodigoReceita.ativo.is_(True))).scalars():
+        chave = (r.tributo, r.tributacao_lucro, r.enquadramento_lucro_real, r.momento_apuracao, r.regime_pis_cofins)
+        catalogo[chave] = r.codigo
+        por_tributo.setdefault(r.tributo, set()).add(r.codigo)
+    return catalogo, por_tributo
+
+
+def _excecoes_codigo_receita(db: Session, empresa: str) -> dict[str, str]:
+    q = select(GestaoEmpresaCodigoReceitaExcecao).where(GestaoEmpresaCodigoReceitaExcecao.empresa == empresa)
+    return {e.tributo: e.codigo for e in db.execute(q).scalars()}
+
+
+def _faturamento_ano_anterior(empresa: str, competencia: str) -> float | None:
+    """Receita bruta do ano-calendário anterior ao da competência (nunca o corrente) — nunca quebra a
+    validação: Focco fora do ar ou empresa sem grupo localizado vira `None` (a regra trata como NÃO
+    VERIFICADO)."""
+    try:
+        grupos = focco_service.empresas()
+    except Exception:
+        return None
+    grupo = next((g for g in grupos if g.chave == empresa), None)
+    if grupo is None:
+        return None
+    try:
+        return focco_service.faturamento_anual(tuple(grupo.empresas), int(competencia[:4]) - 1)
+    except Exception:
+        return None
+
+
+def _faturamento_mes(empresa: str, competencia: str) -> float | None:
+    """Receita bruta de vendas (Focco) do mês da própria competência — usado para conferir a Receita Bruta
+    Auferida declarada no PGDAS-D (Simples Nacional). Nunca quebra a validação: Focco fora do ar ou empresa
+    sem grupo localizado vira `None` (a regra trata como NÃO VERIFICADO)."""
+    try:
+        grupos = focco_service.empresas()
+    except Exception:
+        return None
+    grupo = next((g for g in grupos if g.chave == empresa), None)
+    if grupo is None:
+        return None
+    try:
+        return focco_service.faturamento_mensal(tuple(grupo.empresas), int(competencia[:4]), int(competencia[5:7]))
+    except Exception:
+        return None
+
+
+def _apuracao_pis_cofins(empresa: str, competencia: str) -> dict[str, float] | None:
+    """Valor a recolher de PIS/COFINS (Focco) do mês da própria competência (não do ano anterior, diferente
+    de `_faturamento_ano_anterior`) — nunca quebra a validação: Focco fora do ar ou empresa sem grupo
+    localizado vira `None` (a regra trata como NÃO VERIFICADO)."""
+    try:
+        grupos = focco_service.empresas()
+    except Exception:
+        return None
+    grupo = next((g for g in grupos if g.chave == empresa), None)
+    if grupo is None:
+        return None
+    try:
+        return focco_service.apuracao_pis_cofins_mensal(tuple(grupo.empresas), int(competencia[:4]), int(competencia[5:7]))
+    except Exception:
+        return None
+
+
+def _inscricoes_estaduais(db: Session, empresa: str, competencia: str) -> dict[str, str]:
+    """Uma inscrição por UF, a vigente na competência — nunca mistura a inscrição antiga com a nova quando há
+    histórico (igual `gestao_tributario_service.resolver_parametrizacao_vigente`)."""
+    q = select(GestaoEmpresaInscricao).where(GestaoEmpresaInscricao.empresa == empresa).order_by(
+        GestaoEmpresaInscricao.vigencia_inicio.desc())
+    saida: dict[str, str] = {}
+    for i in db.execute(q).scalars():
+        if i.uf in saida:
+            continue
+        if (not i.vigencia_inicio or i.vigencia_inicio <= competencia) and (not i.vigencia_fim or competencia <= i.vigencia_fim):
+            saida[i.uf] = i.inscricao
+    return saida
+
+
+def _estabelecimentos(db: Session, empresa: str) -> dict[str, str]:
+    q = select(GestaoEmpresaEstabelecimento).where(GestaoEmpresaEstabelecimento.empresa == empresa)
+    return {e.apelido.lower(): e.cnpj for e in db.execute(q).scalars()}
+
+
+def _apuracao_focco(db: Session, empresa: str, competencia: str,
+                    calcular: Any) -> dict[str, dict[str, float]]:
+    """Só consulta o Focco para estabelecimentos com `focco_empresa_id` cadastrado (a maioria das
+    atividades não usa isso) — e nunca deixa uma falha do Focco quebrar a validação inteira: o
+    estabelecimento simplesmente some do dict, e a regra que precisar dele vira `nao_verificado`."""
+    q = select(GestaoEmpresaEstabelecimento).where(
+        GestaoEmpresaEstabelecimento.empresa == empresa, GestaoEmpresaEstabelecimento.focco_empresa_id.is_not(None))
+    out: dict[str, dict[str, float]] = {}
+    for e in db.execute(q).scalars():
+        try:
+            out[e.apelido.lower()] = calcular(e.focco_empresa_id, competencia)
+        except Exception:
+            continue
+    return out
 
 
 def _prazo(db: Session, competencia: str) -> dict[str, int | None] | None:
@@ -156,7 +270,10 @@ def _execucao_out(db: Session, execucao: GestaoValidacaoExecucao) -> ValidacaoEx
     )
 
 
-def validar_evidencia(db: Session, u: SessionUser, oid: int, eid: int, motivo_retificacao: str = "") -> ValidacaoExecucao:
+def validar_evidencia(
+    db: Session, u: SessionUser, oid: int, eid: int, motivo_retificacao: str = "",
+    resultado_irpj: str = "", resultado_csll: str = "",
+) -> ValidacaoExecucao:
     o = exec_svc.ocorrencia_visivel(db, u, oid)
     if not exec_svc.pode_executar(db, u, o):
         raise SemPermissao("Só o responsável pela ocorrência ou o gestor roda a validação.")
@@ -189,13 +306,32 @@ def validar_evidencia(db: Session, u: SessionUser, oid: int, eid: int, motivo_re
         execucao_anterior_documentos, _erros_ant, _anexos_ant = _documentos_da_evidencia(
             db, eid, tipos, versao_maxima=versao_maxima)
 
+    parametrizacao_tributaria = _parametrizacao_tributaria(db, o.empresa, o.competencia_referencia)
+    codigos_receita, codigos_receita_por_tributo = _codigos_receita(db)
+
     ctx = regras_svc.Contexto(
-        empresa=o.empresa, empresa_regime=empresa_cad.regime_tributario if empresa_cad else None,
+        empresa=o.empresa,
+        empresa_regime=parametrizacao_tributaria.get("tributacaoLucro") if parametrizacao_tributaria else None,
+        empresa_regime_pis_cofins=parametrizacao_tributaria.get("regimePisCofins") if parametrizacao_tributaria else None,
+        empresa_cnpj=empresa_cad.cnpj if empresa_cad else "",
+        inscricoes_estaduais=_inscricoes_estaduais(db, o.empresa, o.competencia_referencia), estabelecimentos=_estabelecimentos(db, o.empresa),
+        estabelecimento_atual=o.estabelecimento_apelido,
+        apuracao_icms_focco=_apuracao_focco(db, o.empresa, o.competencia_referencia, focco_service.apuracao_icms_mensal),
+        apuracao_ipi_focco=_apuracao_focco(db, o.empresa, o.competencia_referencia, focco_service.apuracao_ipi_mensal),
+        prazo_ocorrencia=o.prazo_interno_efetivo,
         competencia=o.competencia_referencia, documentos=documentos, erros_documento=erros_documento,
-        hash_duplicado_em=hash_duplicado_em, codigos=_codigos(db), conta_tributo=_conta_tributo(db),
-        saldo_conta=lambda conta: None, prazo=_prazo(db, o.competencia_referencia),
+        hash_duplicado_em=hash_duplicado_em, codigos=_codigos(db),
+        parametrizacao_tributaria=parametrizacao_tributaria, codigos_receita=codigos_receita,
+        codigos_receita_por_tributo=codigos_receita_por_tributo,
+        excecoes_codigo_receita=_excecoes_codigo_receita(db, o.empresa),
+        faturamento_ano_anterior=_faturamento_ano_anterior(o.empresa, o.competencia_referencia),
+        faturamento_mes=_faturamento_mes(o.empresa, o.competencia_referencia),
+        apuracao_pis_cofins=_apuracao_pis_cofins(o.empresa, o.competencia_referencia),
+        prazo=_prazo(db, o.competencia_referencia),
         execucoes_mesmo_ano=_execucoes_mesmo_ano(db, modelo_id, o.empresa, o.competencia_referencia, oid),
         execucao_anterior_documentos=execucao_anterior_documentos, motivo_retificacao=motivo_retificacao,
+        ja_concluida=o.concluida_em is not None,
+        resultado_irpj=resultado_irpj, resultado_csll=resultado_csll,
         versao_atual=versao_anterior + 1,
     )
     avaliados = [(r, regras_svc.avaliar_regra(r, ctx)) for r in regras]
@@ -206,9 +342,11 @@ def validar_evidencia(db: Session, u: SessionUser, oid: int, eid: int, motivo_re
     db.add(execucao)
     db.flush()
     for ordem, (regra, resultado) in enumerate(avaliados):
+        # `resultado.descricao` só vem preenchido quando a operação aponta um problema específico — em "ok"
+        # mostra a descrição cadastrada da regra, pra sempre dar pra saber o que aquele código está checando.
         db.add(GestaoValidacaoItem(
             execucao_id=execucao.id, codigo=regra.codigo, categoria=regra.categoria, severidade=regra.severidade,
-            status=resultado.status, descricao=resultado.descricao, valor_esperado=resultado.valor_esperado,
+            status=resultado.status, descricao=resultado.descricao or regra.descricao, valor_esperado=resultado.valor_esperado,
             valor_encontrado=resultado.valor_encontrado, origem=resultado.origem, orientacao=resultado.orientacao,
             ordem=ordem,
         ))
@@ -226,7 +364,7 @@ def listar_execucoes(db: Session, u: SessionUser, oid: int, eid: int) -> list[Va
 
 
 def liberar_excecao(db: Session, u: SessionUser, oid: int, eid: int, vid: int, motivo: str) -> ValidacaoExecucao:
-    exec_svc.ocorrencia_visivel(db, u, oid)
+    o = exec_svc.ocorrencia_visivel(db, u, oid)
     if not gs.eh_gestor(db, u):
         raise SemPermissao("Só o gestor libera uma validação reprovada.")
     exec_svc.evidencia_da_ocorrencia(db, oid, eid)
@@ -236,5 +374,25 @@ def liberar_excecao(db: Session, u: SessionUser, oid: int, eid: int, vid: int, m
     execucao.liberado_por = gs.login(u)
     execucao.liberado_motivo = motivo
     execucao.liberado_em = datetime.now(timezone.utc)
+    if o.situacao == "pendente_liberacao":
+        o.situacao = "concluida"
+        o.concluida_em = datetime.now(timezone.utc)  # concluida_por já foi gravado em transicionar_status
+        o.alterado_por = gs.login(u)
+    db.commit()
+    return _execucao_out(db, execucao)
+
+
+def recusar_liberacao(db: Session, u: SessionUser, oid: int, eid: int, vid: int, motivo: str) -> ValidacaoExecucao:
+    o = exec_svc.ocorrencia_visivel(db, u, oid)
+    if not gs.eh_gestor(db, u):
+        raise SemPermissao("Só o gestor recusa uma validação reprovada.")
+    exec_svc.evidencia_da_ocorrencia(db, oid, eid)
+    execucao = db.get(GestaoValidacaoExecucao, vid)
+    if execucao is None or execucao.evidencia_id != eid:
+        raise NaoEncontrado("Execução de validação não encontrada.")
+    if o.situacao == "pendente_liberacao":
+        o.situacao, o.concluida_por = "pendente", ""
+    o.observacao = f"Gestor recusou a liberação: {motivo}" if motivo else "Gestor recusou a liberação."
+    o.alterado_por = gs.login(u)
     db.commit()
     return _execucao_out(db, execucao)

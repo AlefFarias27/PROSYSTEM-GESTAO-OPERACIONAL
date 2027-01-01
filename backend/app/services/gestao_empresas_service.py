@@ -19,9 +19,16 @@ from sqlalchemy.orm import Session
 
 from app.database_focco import FonteFoccoError
 from app.database_topmanager import FonteTopManagerError
-from app.models.gestao import GestaoEmpresa
+from app.models.gestao import GestaoEmpresa, GestaoEmpresaEstabelecimento, GestaoEmpresaInscricao
 from app.models.gestao_planejamento import GestaoEmpresaPerfil, GestaoPerfil
-from app.schemas_gestao import EmpresaGestao, EmpresaIn
+from app.schemas_gestao import (
+    EmpresaEstabelecimento,
+    EmpresaEstabelecimentoIn,
+    EmpresaGestao,
+    EmpresaIn,
+    EmpresaInscricao,
+    EmpresaInscricaoIn,
+)
 from app.services import gestao_service as gs
 from app.services import topmanager_service as tm_svc
 from app.services.gestao_service import NaoEncontrado, RegraGestao
@@ -146,6 +153,76 @@ def excluir(db: Session, eid: int) -> None:
         raise RegraGestao("Esta empresa está em uso em algum cadastro: remova os vínculos antes de excluir.")
     db.delete(e)
     db.commit()
+
+
+def listar_inscricoes(db: Session, empresa: str) -> list[EmpresaInscricao]:
+    q = select(GestaoEmpresaInscricao).where(GestaoEmpresaInscricao.empresa == empresa).order_by(
+        GestaoEmpresaInscricao.uf, GestaoEmpresaInscricao.vigencia_inicio.desc())
+    return [
+        EmpresaInscricao(id=r.id, empresa=r.empresa, uf=r.uf, inscricao=r.inscricao,
+                          vigenciaInicio=r.vigencia_inicio, vigenciaFim=r.vigencia_fim)
+        for r in db.execute(q).scalars()
+    ]
+
+
+def gravar_inscricao(db: Session, empresa: str, body: EmpresaInscricaoIn, usuario: str) -> list[EmpresaInscricao]:
+    """Histórico por vigência (mesmo molde de `gestao_catalogo_service.gravar_empresa_perfil`): upsert pela
+    chave natural empresa+uf+vigenciaInicio — trocar a inscrição de um estado nunca edita a vigência antiga,
+    só fecha ela (`vigenciaFim`) e cria uma linha nova com `vigenciaInicio` diferente."""
+    r = db.execute(select(GestaoEmpresaInscricao).where(
+        GestaoEmpresaInscricao.empresa == empresa, GestaoEmpresaInscricao.uf == body.uf,
+        GestaoEmpresaInscricao.vigencia_inicio == body.vigenciaInicio)).scalars().first()
+    if r is None:
+        r = GestaoEmpresaInscricao(empresa=empresa, uf=body.uf, vigencia_inicio=body.vigenciaInicio)
+        db.add(r)
+    r.inscricao, r.vigencia_fim, r.alterado_por = body.inscricao, body.vigenciaFim, usuario
+    db.commit()
+    return listar_inscricoes(db, empresa)
+
+
+def excluir_inscricao(db: Session, empresa: str, rid: int) -> list[EmpresaInscricao]:
+    r = db.get(GestaoEmpresaInscricao, rid)
+    if r is None or r.empresa != empresa:
+        raise NaoEncontrado("Inscrição estadual não encontrada.")
+    db.delete(r)
+    db.commit()
+    return listar_inscricoes(db, empresa)
+
+
+def listar_estabelecimentos(db: Session, empresa: str) -> list[EmpresaEstabelecimento]:
+    q = select(GestaoEmpresaEstabelecimento).where(
+        GestaoEmpresaEstabelecimento.empresa == empresa).order_by(GestaoEmpresaEstabelecimento.apelido)
+    return [
+        EmpresaEstabelecimento(id=r.id, empresa=r.empresa, cnpj=r.cnpj, uf=r.uf, apelido=r.apelido,
+                                foccoEmpresaId=r.focco_empresa_id)
+        for r in db.execute(q).scalars()
+    ]
+
+
+def gravar_estabelecimento(db: Session, empresa: str, body: EmpresaEstabelecimentoIn, usuario: str) -> list[EmpresaEstabelecimento]:
+    cnpj = "".join(c for c in body.cnpj if c.isdigit())
+    r = db.execute(select(GestaoEmpresaEstabelecimento).where(
+        GestaoEmpresaEstabelecimento.empresa == empresa, GestaoEmpresaEstabelecimento.cnpj == cnpj)).scalars().first()
+    outro = db.execute(select(GestaoEmpresaEstabelecimento).where(
+        GestaoEmpresaEstabelecimento.empresa == empresa, GestaoEmpresaEstabelecimento.apelido == body.apelido,
+        GestaoEmpresaEstabelecimento.cnpj != cnpj)).scalars().first()
+    if outro is not None:
+        raise RegraGestao(f"Já existe um estabelecimento com o apelido «{body.apelido}» nesta empresa.")
+    if r is None:
+        r = GestaoEmpresaEstabelecimento(empresa=empresa, cnpj=cnpj)
+        db.add(r)
+    r.uf, r.apelido, r.focco_empresa_id, r.alterado_por = body.uf, body.apelido, body.foccoEmpresaId, usuario
+    db.commit()
+    return listar_estabelecimentos(db, empresa)
+
+
+def excluir_estabelecimento(db: Session, empresa: str, rid: int) -> list[EmpresaEstabelecimento]:
+    r = db.get(GestaoEmpresaEstabelecimento, rid)
+    if r is None or r.empresa != empresa:
+        raise NaoEncontrado("Estabelecimento não encontrado.")
+    db.delete(r)
+    db.commit()
+    return listar_estabelecimentos(db, empresa)
 
 
 def sincronizar_perfil_do_regime(db: Session, e: GestaoEmpresa, usuario: str) -> None:

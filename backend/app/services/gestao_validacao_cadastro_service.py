@@ -1,19 +1,21 @@
 """CRUD do motor de comprovação fiscal (Fase 6) — tipos de documento (+ campos) e regras de validação por
-atividade-modelo, e os cadastros de apoio do MIT (códigos, conta×tributo, prazos). Mesmo padrão de
+atividade-modelo, e os cadastros de apoio do MIT (códigos, prazos). Mesmo padrão de
 `gestao_catalogo_service.py`: `gravar_X(db, id|None, body, usuario)` cria (id None) ou atualiza.
 """
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.gestao_planejamento import GestaoAnexo, GestaoEvidencia, GestaoOcorrencia
 from app.models.gestao_validacao import (
-    GestaoMitCodigo, GestaoMitContaTributo, GestaoMitPrazo, GestaoRegraValidacao, GestaoTipoDocumento,
+    GestaoMitCodigo, GestaoMitPrazo, GestaoRegraValidacao, GestaoTipoDocumento,
     GestaoTipoDocumentoCampo,
 )
 from app.schemas_gestao_validacao import (
-    MitCodigo, MitCodigoIn, MitContaTributo, MitContaTributoIn, MitPrazo, MitPrazoIn, RegraValidacao,
-    RegraValidacaoIn, TipoDocumento, TipoDocumentoCampo, TipoDocumentoIn,
+    AnexoExemplo, AreaRelativa, MitCodigo, MitCodigoIn, MitPrazo, MitPrazoIn,
+    RegraValidacao, RegraValidacaoIn, TipoDocumento, TipoDocumentoCampo, TipoDocumentoIn,
 )
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
@@ -23,10 +25,19 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 # ---------------------------------------------------------------- tipo de documento ----
+def _area_de_json(raw: str) -> AreaRelativa | None:
+    if not raw:
+        return None
+    try:
+        return AreaRelativa(**json.loads(raw))
+    except (ValueError, TypeError):
+        return None
+
+
 def _campo_out(c: GestaoTipoDocumentoCampo) -> TipoDocumentoCampo:
     return TipoDocumentoCampo(id=c.id, campo=c.campo, rotulo=c.rotulo, tipoDado=c.tipo_dado, xpath=c.xpath,
                               repeticaoXpath=c.repeticao_xpath, rotuloAncora=c.rotulo_ancora, captura=c.captura,
-                              pagina=c.pagina, ordem=c.ordem)
+                              area=_area_de_json(c.area_relativa_json), pagina=c.pagina, ordem=c.ordem)
 
 
 def _tipo_documento_out(db: Session, t: GestaoTipoDocumento) -> TipoDocumento:
@@ -61,7 +72,8 @@ def gravar_tipo_documento(db: Session, modelo_id: int, tid: int | None, body: Ti
     for i, c in enumerate(body.campos):
         db.add(GestaoTipoDocumentoCampo(
             tipo_documento_id=t.id, campo=c.campo, rotulo=c.rotulo, tipo_dado=c.tipoDado, xpath=c.xpath,
-            repeticao_xpath=c.repeticaoXpath, rotulo_ancora=c.rotuloAncora, captura=c.captura, pagina=c.pagina,
+            repeticao_xpath=c.repeticaoXpath, rotulo_ancora=c.rotuloAncora, captura=c.captura,
+            area_relativa_json=json.dumps(c.area.model_dump()) if c.area else "", pagina=c.pagina,
             ordem=c.ordem or i))
     db.commit()
     return _tipo_documento_out(db, t)
@@ -155,40 +167,6 @@ def excluir_mit_codigo(db: Session, cid: int) -> None:
     db.commit()
 
 
-def _mit_conta_out(c: GestaoMitContaTributo) -> MitContaTributo:
-    return MitContaTributo(id=c.id, empresa=c.empresa, tributo=c.tributo, conta=c.conta,
-                           alteradoEm=_iso(c.alterado_em), alteradoPor=c.alterado_por)
-
-
-def listar_mit_conta_tributo(db: Session) -> list[MitContaTributo]:
-    return [_mit_conta_out(c) for c in db.execute(select(GestaoMitContaTributo).order_by(
-        GestaoMitContaTributo.empresa, GestaoMitContaTributo.tributo)).scalars()]
-
-
-def gravar_mit_conta_tributo(db: Session, cid: int | None, body: MitContaTributoIn, usuario: str) -> MitContaTributo:
-    if cid is None:
-        existente = db.execute(select(GestaoMitContaTributo).where(
-            GestaoMitContaTributo.empresa == body.empresa, GestaoMitContaTributo.tributo == body.tributo)).scalars().first()
-        if existente is not None:
-            raise RegraGestao(f"Já existe mapeamento de «{body.tributo}» para esta empresa.")
-        c = GestaoMitContaTributo(empresa=body.empresa, tributo=body.tributo)
-        db.add(c)
-    else:
-        c = db.get(GestaoMitContaTributo, cid)
-        if c is None:
-            raise NaoEncontrado("Mapeamento não encontrado.")
-    c.conta, c.alterado_por = body.conta, usuario
-    db.commit()
-    return _mit_conta_out(c)
-
-
-def excluir_mit_conta_tributo(db: Session, cid: int) -> None:
-    c = db.get(GestaoMitContaTributo, cid)
-    if c is None:
-        raise NaoEncontrado("Mapeamento não encontrado.")
-    db.delete(c)
-    db.commit()
-
 
 def _mit_prazo_out(p: GestaoMitPrazo) -> MitPrazo:
     return MitPrazo(id=p.id, competencia=p.competencia, diaLimiteInterno=p.dia_limite_interno,
@@ -221,3 +199,35 @@ def excluir_mit_prazo(db: Session, pid: int) -> None:
         raise NaoEncontrado("Prazo não encontrado.")
     db.delete(p)
     db.commit()
+
+
+# ---------------------------------------------------------------- mapeador visual: reaproveitar anexo real ----
+def listar_anexos_exemplo(db: Session, tipo_documento_codigo: str, limite: int = 15) -> list[AnexoExemplo]:
+    """Anexos já enviados desse tipo de documento, mais recentes primeiro — atalho pra não ter que procurar
+    e subir de novo um arquivo que o usuário já mandou para alguma ocorrência."""
+    linhas = db.execute(
+        select(GestaoAnexo, GestaoOcorrencia.empresa_nome, GestaoOcorrencia.competencia_referencia)
+        .join(GestaoEvidencia, GestaoAnexo.evidencia_id == GestaoEvidencia.id)
+        .join(GestaoOcorrencia, GestaoEvidencia.ocorrencia_id == GestaoOcorrencia.id)
+        .where(GestaoAnexo.tipo_documento_codigo == tipo_documento_codigo)
+        .order_by(GestaoAnexo.enviado_em.desc())
+        .limit(limite)
+    ).all()
+    return [
+        AnexoExemplo(id=a.id, nomeOriginal=a.nome_original, empresaNome=empresa_nome,
+                     competenciaReferencia=competencia_referencia, enviadoEm=_iso(a.enviado_em) or "")
+        for a, empresa_nome, competencia_referencia in linhas
+    ]
+
+
+def anexo_exemplo(db: Session, anexo_id: int) -> tuple[GestaoAnexo, GestaoTipoDocumento]:
+    """Resolve um anexo + o tipo de documento dele (pelo código), para o mapeador reler o mesmo arquivo já
+    enviado em vez de pedir um novo upload."""
+    anexo = db.get(GestaoAnexo, anexo_id)
+    if anexo is None:
+        raise NaoEncontrado("Anexo não encontrado.")
+    tipo = db.execute(select(GestaoTipoDocumento).where(
+        GestaoTipoDocumento.codigo == anexo.tipo_documento_codigo)).scalars().first()
+    if tipo is None:
+        raise NaoEncontrado("Tipo de documento não encontrado para este anexo.")
+    return anexo, tipo

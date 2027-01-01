@@ -15,22 +15,43 @@ class _Entrada(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-FormatoDocumento = Literal["xml", "pdf"]
-TipoDado = Literal["texto", "data_mmaaaa", "data_aaaammdd", "decimal", "lista_decimal", "lista_registros", "flag_presente"]
+FormatoDocumento = Literal["xml", "pdf", "json"]
+TipoDado = Literal[
+    "texto", "cnpj", "data_mmaaaa", "data_aaaammdd", "data_mes_extenso", "decimal", "lista_decimal", "lista_registros",
+    "flag_presente",
+]
 # PDF: onde capturar o valor em relação ao rótulo-âncora no texto extraído ('' = depois, mesmo padrão).
-Captura = Literal["", "depois", "antes", "abaixo"]
+# "area": campo mapeado por seleção de quadro (rótulo + valor, possivelmente em várias linhas) — a área do
+# valor fica em `area` (deslocamento relativo à posição do rótulo), não por tolerância de distância fixa.
+Captura = Literal["", "depois", "antes", "abaixo", "area"]
+Juncao = Literal["com_espaco", "sem_espaco"]
 Severidade = Literal["erro", "alerta"]
 Operacao = Literal[
     "arquivo_presente", "campo_presente", "campos_iguais", "soma_igual", "campo_em_tabela", "campo_igual_cadastro",
-    "dentro_do_prazo", "comparacao_historica", "cruzamento_fechamento", "hash_duplicado", "manual_necessario",
+    "dentro_do_prazo", "comparacao_historica", "hash_duplicado", "manual_necessario",
     "sem_movimento_informativo", "sem_repeticao", "subcampo_igual_a_campo", "zerado_em_mes_exige_justificativa",
-    "versao_menor_bloqueia", "exigir_motivo_retificacao",
+    "versao_menor_bloqueia", "exigir_motivo_retificacao", "periodo_bate_competencia", "cnpj_bate_cadastro",
+    "faturamento_bate_enquadramento",
+    "inscricao_bate_cadastro", "referencia_bate_competencia", "dentro_do_prazo_ocorrencia",
+    "cnpj_completo_bate_estabelecimento", "apuracao_icms_bate_focco", "apuracao_ipi_bate_focco",
+    "sem_movimento_coerente", "codigo_receita_bate_parametrizacao",
+    "debito_bate_apuracao_pis_cofins", "resultado_periodo_coerente", "campo_contem_texto", "receita_bate_focco",
 ]
 StatusItem = Literal["ok", "alerta", "erro", "nao_verificado"]
 ResultadoGeral = Literal["aprovado", "aprovado_ressalva", "reprovado"]
 
 
 # ---------------------------------------------------------------- tipo de documento ----
+class AreaRelativa(BaseModel):
+    """Área do valor de um campo "area", como deslocamento a partir da posição do rótulo achado: x0/x1
+    relativos ao x0 do rótulo, top/bottom relativos ao bottom do rótulo."""
+    x0: float
+    x1: float
+    top: float
+    bottom: float
+    juncao: Juncao
+
+
 class TipoDocumentoCampo(BaseModel):
     id: int
     campo: str
@@ -40,6 +61,7 @@ class TipoDocumentoCampo(BaseModel):
     repeticaoXpath: str
     rotuloAncora: str
     captura: Captura
+    area: AreaRelativa | None
     pagina: int | None
     ordem: int
 
@@ -52,6 +74,7 @@ class TipoDocumentoCampoIn(_Entrada):
     repeticaoXpath: Texto = ""
     rotuloAncora: Texto = ""
     captura: Captura = ""
+    area: AreaRelativa | None = None
     pagina: int | None = None
     ordem: int = 0
 
@@ -137,7 +160,7 @@ class LiberarExcecaoIn(_Entrada):
 
 
 # ---------------------------------------------------------------- cadastros de apoio do MIT ----
-CampoMitCodigo = Literal["formaTributacao", "crvm", "regimePisCofins", "qualificacaoPj", "codTrib"]
+CampoMitCodigo = Literal["formaTributacao", "tributacaoLucro", "crvm", "regimePisCofins", "qualificacaoPj", "codTrib"]
 
 
 class MitCodigo(BaseModel):
@@ -159,24 +182,6 @@ class MitCodigoIn(_Entrada):
     ativo: bool = True
 
 
-TributoMit = Literal["pis", "cofins", "irpj", "csll", "ipi", "iof", "irrf", "cpss", "ret_unificado", "contrib_diversas"]
-
-
-class MitContaTributo(BaseModel):
-    id: int
-    empresa: str
-    tributo: TributoMit
-    conta: str
-    alteradoEm: str | None
-    alteradoPor: str
-
-
-class MitContaTributoIn(_Entrada):
-    empresa: EmpresaChave = ""
-    tributo: TributoMit
-    conta: Obrigatorio
-
-
 class MitPrazo(BaseModel):
     id: int
     competencia: str
@@ -190,3 +195,65 @@ class MitPrazoIn(_Entrada):
     competencia: Competencia
     diaLimiteInterno: int | None = Field(default=None, ge=1, le=31)
     diaLimiteLegal: int | None = Field(default=None, ge=1, le=31)
+
+
+# ---------------------------------------------------------------- mapeador visual (documento de exemplo) ----
+class PalavraExemplo(BaseModel):
+    texto: str
+    x0: float
+    x1: float
+    top: float
+    bottom: float
+
+
+class PaginaExemplo(BaseModel):
+    largura: float
+    altura: float
+    palavras: list[PalavraExemplo]
+
+
+class ExemploPdf(BaseModel):
+    paginas: list[PaginaExemplo]
+
+
+class SugerirCampoIn(_Entrada):
+    palavras: list[PalavraExemplo]
+    indices: Annotated[list[Annotated[int, Field(ge=0)]], Field(min_length=1)]
+    tipoDado: TipoDado
+    # Só para campos de quadro (`captura="area"`, seleção de várias linhas): força "com_espaco"/"sem_espaco"
+    # em vez de adivinhar — usado pelo botão "inverter junção" da prévia, sem precisar reselecionar.
+    juncaoForcada: Juncao | None = None
+
+
+class SugestaoCampo(BaseModel):
+    rotuloAncora: str
+    captura: Captura
+    valorPreview: str
+    area: AreaRelativa | None = None
+
+
+class NoXml(BaseModel):
+    tag: str
+    xpath: str
+    repeticaoXpath: str
+    texto: str | None
+    filhos: list["NoXml"] = []
+
+
+class AnexoExemplo(BaseModel):
+    """Anexo real já enviado numa evidência, oferecido como atalho no mapeador visual — evita ter que
+    procurar e subir de novo um arquivo que o usuário já mandou para o sistema."""
+    id: int
+    nomeOriginal: str
+    empresaNome: str
+    competenciaReferencia: str
+    enviadoEm: str
+
+
+class ExemploDeAnexo(BaseModel):
+    formato: FormatoDocumento
+    pdf: ExemploPdf | None = None
+    xml: NoXml | None = None
+
+
+NoXml.model_rebuild()

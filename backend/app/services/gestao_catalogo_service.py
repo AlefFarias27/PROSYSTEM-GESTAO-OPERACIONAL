@@ -9,6 +9,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from sqlalchemy import select
@@ -16,14 +17,14 @@ from sqlalchemy.orm import Session
 
 from app.models.gestao import GestaoCalendario, GestaoCalendarioDia
 from app.models.gestao_planejamento import (
-    GestaoAtivChecklistItem, GestaoAtivDependencia, GestaoAtivModelo, GestaoEmpresaAtivExcecao, GestaoEmpresaPerfil,
-    GestaoPerfil, GestaoPerfilAtividade,
+    GestaoAtivChecklistItem, GestaoAtivDependencia, GestaoAtivModelo, GestaoEmpresaAtivExcecao, GestaoEmpresaParcelamento,
+    GestaoEmpresaPerfil, GestaoPerfil, GestaoPerfilAtividade, GestaoPrefeitura,
 )
 from app.schemas_gestao_planejamento import (
-    AtivModelo, AtivModeloIn, ChecklistItem, ConflitoRegra, EmpresaExcecao, EmpresaExcecaoIn, EmpresaPerfil,
-    EmpresaPerfilIn, Perfil, PerfilAtividade, PerfilAtividadeIn, PerfilIn, PreVisualizacaoOcorrencia, RegraDerivadoDoLegal,
-    RegraDiaFixoMes, RegraDiaSemanaOcorrencia, RegraDiaUtilMes, RegraOffsetDias, RegraSemPrazo, RegraVencimento,
-    SobrescritaAtividade,
+    AtivModelo, AtivModeloIn, ChecklistItem, ConflitoRegra, EmpresaExcecao, EmpresaExcecaoIn, EmpresaParcelamento,
+    EmpresaParcelamentoIn, EmpresaPerfil, EmpresaPerfilIn, Perfil, PerfilAtividade, PerfilAtividadeIn, PerfilIn,
+    Prefeitura, PrefeituraIn, PreVisualizacaoOcorrencia, RegraDerivadoDoLegal, RegraDiaFixoMes, RegraDiaSemanaOcorrencia,
+    RegraDiaUtilMes, RegraOffsetDias, RegraSemPrazo, RegraVencimento, SobrescritaAtividade,
 )
 from app.services import vencimento_service as venc
 from app.services.gestao_service import NaoEncontrado, RegraGestao, responsavel_ativo
@@ -107,7 +108,9 @@ def _modelo_out(db: Session, m: GestaoAtivModelo) -> AtivModelo:
         deslocamentoMesLegal=m.deslocamento_mes_legal, deslocamentoMesInterno=m.deslocamento_mes_interno,
         calendarioInternoId=m.calendario_interno_id, calendarioLegalId=m.calendario_legal_id,
         responsavelPadrao=m.responsavel_padrao, revisorPadrao=m.revisor_padrao, revisaoObrigatoria=m.revisao_obrigatoria,
-        evidenciaObrigatoria=m.evidencia_obrigatoria, referenciaNormativa=m.referencia_normativa,
+        evidenciaObrigatoria=m.evidencia_obrigatoria, porEstabelecimento=m.por_estabelecimento,
+        checklistPrefeituras=m.checklist_prefeituras,
+        referenciaNormativa=m.referencia_normativa,
         vinculoModuloLegado=m.vinculo_modulo_legado, vigenciaInicio=m.vigencia_inicio, vigenciaFim=m.vigencia_fim,
         ativo=m.ativo, checklist=_checklist_out(db, m.id), dependencias=_dependencias_out(db, m.id),
         alteradoEm=_iso(m.alterado_em), alteradoPor=m.alterado_por,
@@ -171,6 +174,8 @@ def gravar_modelo(db: Session, mid: int | None, body: AtivModeloIn, usuario: str
     m.calendario_interno_id, m.calendario_legal_id = body.calendarioInternoId, body.calendarioLegalId
     m.responsavel_padrao, m.revisor_padrao = body.responsavelPadrao, body.revisorPadrao
     m.revisao_obrigatoria, m.evidencia_obrigatoria = body.revisaoObrigatoria, body.evidenciaObrigatoria
+    m.por_estabelecimento = body.porEstabelecimento
+    m.checklist_prefeituras = body.checklistPrefeituras
     m.referencia_normativa, m.vinculo_modulo_legado = body.referenciaNormativa, body.vinculoModuloLegado
     m.vigencia_inicio, m.vigencia_fim, m.ativo, m.alterado_por = body.vigenciaInicio, body.vigenciaFim, body.ativo, usuario
     if not mid:
@@ -401,6 +406,84 @@ def excluir_empresa_excecao(db: Session, empresa: str, rid: int) -> list[Empresa
     db.delete(r)
     db.commit()
     return listar_empresa_excecoes(db, empresa)
+
+
+def _parcelas_pagas(mes_inicio: str, total_parcelas: int) -> int:
+    hoje = date.today()
+    ano_ini, mes_ini = int(mes_inicio[:4]), int(mes_inicio[5:7])
+    decorridos = (hoje.year * 12 + hoje.month) - (ano_ini * 12 + mes_ini) + 1
+    return max(0, min(total_parcelas, decorridos))
+
+
+def _parcelamento_out(db: Session, r: GestaoEmpresaParcelamento, nomes: dict[int, str]) -> EmpresaParcelamento:
+    pagas = _parcelas_pagas(r.mes_inicio, r.total_parcelas)
+    return EmpresaParcelamento(
+        id=r.id, empresa=r.empresa, empresaNome=r.empresa_nome, modeloId=r.modelo_id,
+        modeloNome=nomes.get(r.modelo_id, ""), numeroParcelamento=r.numero_parcelamento,
+        totalParcelas=r.total_parcelas, mesInicio=r.mes_inicio, parcelasPagas=pagas,
+        parcelasFaltam=r.total_parcelas - pagas, observacoes=r.observacoes)
+
+
+def listar_empresa_parcelamentos(db: Session, empresa: str) -> list[EmpresaParcelamento]:
+    nomes = {m.id: m.nome for m in db.execute(select(GestaoAtivModelo)).scalars()}
+    q = select(GestaoEmpresaParcelamento).where(GestaoEmpresaParcelamento.empresa == empresa)
+    return [_parcelamento_out(db, r, nomes) for r in db.execute(q).scalars()]
+
+
+def gravar_empresa_parcelamento(db: Session, empresa: str, body: EmpresaParcelamentoIn, usuario: str) -> list[EmpresaParcelamento]:
+    if db.get(GestaoAtivModelo, body.modeloId) is None:
+        raise NaoEncontrado("Atividade do catálogo não encontrada.")
+    r = db.execute(select(GestaoEmpresaParcelamento).where(
+        GestaoEmpresaParcelamento.empresa == empresa, GestaoEmpresaParcelamento.modelo_id == body.modeloId,
+    )).scalars().first()
+    if r is None:
+        r = GestaoEmpresaParcelamento(empresa=empresa, modelo_id=body.modeloId)
+        db.add(r)
+    r.empresa_nome = _nome_empresa(db, empresa, r.empresa_nome)
+    r.numero_parcelamento, r.total_parcelas = body.numeroParcelamento, body.totalParcelas
+    r.mes_inicio, r.observacoes, r.alterado_por = body.mesInicio, body.observacoes, usuario
+    db.commit()
+    return listar_empresa_parcelamentos(db, empresa)
+
+
+def excluir_empresa_parcelamento(db: Session, empresa: str, rid: int) -> list[EmpresaParcelamento]:
+    r = db.get(GestaoEmpresaParcelamento, rid)
+    if r is None or r.empresa != empresa:
+        raise NaoEncontrado("Parcelamento não encontrado.")
+    db.delete(r)
+    db.commit()
+    return listar_empresa_parcelamentos(db, empresa)
+
+
+# ---------------------------------------------------------------- catálogo global de prefeituras ----
+def _prefeitura_out(r: GestaoPrefeitura) -> Prefeitura:
+    return Prefeitura(id=r.id, nome=r.nome, uf=r.uf, ativa=r.ativa)
+
+
+def listar_prefeituras(db: Session) -> list[Prefeitura]:
+    q = select(GestaoPrefeitura).order_by(GestaoPrefeitura.nome)
+    return [_prefeitura_out(r) for r in db.execute(q).scalars()]
+
+
+def gravar_prefeitura(db: Session, rid: int, body: PrefeituraIn, usuario: str) -> list[Prefeitura]:
+    r = db.get(GestaoPrefeitura, rid) if rid else None
+    if rid and r is None:
+        raise NaoEncontrado("Prefeitura não encontrada.")
+    if r is None:
+        r = GestaoPrefeitura()
+        db.add(r)
+    r.nome, r.uf, r.ativa, r.alterado_por = body.nome, body.uf, body.ativa, usuario
+    db.commit()
+    return listar_prefeituras(db)
+
+
+def excluir_prefeitura(db: Session, rid: int) -> list[Prefeitura]:
+    r = db.get(GestaoPrefeitura, rid)
+    if r is None:
+        raise NaoEncontrado("Prefeitura não encontrada.")
+    db.delete(r)
+    db.commit()
+    return listar_prefeituras(db)
 
 
 # ---------------------------------------------------------------- hierarquia modelo → perfil → empresa ----

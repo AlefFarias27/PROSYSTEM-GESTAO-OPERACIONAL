@@ -5,36 +5,53 @@
  * obrigatória, checklist, dependências e vínculo com o módulo legado que esta atividade representa, se houver.
  */
 import { useEffect, useState } from 'react';
-import { Eye, Pencil, Plus, Search, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Eye, MapPin, Pencil, Plus, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ComboBox, Modal, MultiSelect, useToast } from '../../../components/ui';
 import { usePodeEditar } from '../../../context/AcessoContext';
 import { useGestao } from '../GestaoContext';
 import EditorRegraVencimento from '../components/EditorRegraVencimento';
+import MapeadorDocumento from '../components/MapeadorDocumento';
 import { useListaCombo } from '../hooks/useListaCombo';
 import {
-  ROTULO_PERIODICIDADE, ROTULO_VINCULO_LEGADO, PERIODICIDADES_CANONICAS, descreverRegra, regraPadrao,
-  type AtivModelo, type AtivModeloIn, type PreVisualizacaoOcorrencia, type RegraVencimento, type VinculoModuloLegado,
+  ROTULO_PERIODICIDADE, ROTULO_VINCULO_LEGADO, PERIODICIDADES_CANONICAS, descreverRegra, mesParaVigenciaFim,
+  mesParaVigenciaInicio, regraPadrao, vigenciaParaMes,
+  type AtivModelo, type AtivModeloIn, type Prefeitura, type PrefeituraIn, type PreVisualizacaoOcorrencia,
+  type RegraVencimento, type VinculoModuloLegado,
 } from '../core/tiposPlanejamento';
 import {
-  type Captura, type FormatoDocumento, type Operacao, type RegraValidacao, type RegraValidacaoIn, type Severidade,
+  ENQUADRAMENTOS_LUCRO_REAL, MOMENTOS_APURACAO, REGIMES_PIS_COFINS, ROTULO_ENQUADRAMENTO_LUCRO_REAL,
+  ROTULO_MOMENTO_APURACAO, ROTULO_REGIME_PIS_COFINS, ROTULO_TRIBUTACAO_LUCRO, TRIBUTACOES_LUCRO, TRIBUTOS_RECEITA,
+  type CodigoReceita, type CodigoReceitaIn, type EnquadramentoLucroReal, type MomentoApuracao, type RegimePisCofins,
+  type TributacaoLucro, type TributoReceita,
+} from '../core/tiposTributario';
+import {
+  CAMPOS_MIT_CODIGO, type Captura, type CampoMitCodigo, type FormatoDocumento, type MitCodigo, type MitCodigoIn,
+  type MitPrazo, type MitPrazoIn, type Operacao, type RegraValidacao, type RegraValidacaoIn, type Severidade,
   type TipoDado, type TipoDocumento, type TipoDocumentoCampoIn, type TipoDocumentoIn,
 } from '../core/tiposValidacao';
 import { catalogoApi, mensagemErro } from '../services/catalogoApi';
 import { validacaoApi } from '../services/validacaoApi';
 
-const FORMATOS_DOCUMENTO: FormatoDocumento[] = ['xml', 'pdf'];
-const TIPOS_DADO: TipoDado[] = ['texto', 'data_mmaaaa', 'data_aaaammdd', 'decimal', 'lista_decimal', 'lista_registros', 'flag_presente'];
-const CAPTURAS: Captura[] = ['', 'depois', 'antes', 'abaixo'];
+const FORMATOS_DOCUMENTO: FormatoDocumento[] = ['xml', 'pdf', 'json'];
+const TIPOS_DADO: TipoDado[] = [
+  'texto', 'cnpj', 'data_mmaaaa', 'data_aaaammdd', 'data_mes_extenso', 'decimal', 'lista_decimal', 'lista_registros',
+  'flag_presente',
+];
+const CAPTURAS: Captura[] = ['', 'depois', 'antes', 'abaixo', 'area'];
 const ROTULO_CAPTURA: Record<Captura, string> = {
   '': '(no próprio rótulo)', depois: 'depois do rótulo', antes: 'antes do rótulo',
-  abaixo: 'na linha abaixo do rótulo',
+  abaixo: 'na linha abaixo do rótulo', area: 'quadro mapeado (área, várias linhas)',
 };
 const SEVERIDADES: Severidade[] = ['erro', 'alerta'];
 const OPERACOES: Operacao[] = [
   'arquivo_presente', 'campo_presente', 'campos_iguais', 'soma_igual', 'campo_em_tabela', 'campo_igual_cadastro',
-  'dentro_do_prazo', 'comparacao_historica', 'cruzamento_fechamento', 'hash_duplicado', 'manual_necessario',
+  'dentro_do_prazo', 'comparacao_historica', 'hash_duplicado', 'manual_necessario',
   'sem_movimento_informativo', 'sem_repeticao', 'subcampo_igual_a_campo', 'zerado_em_mes_exige_justificativa',
   'versao_menor_bloqueia', 'exigir_motivo_retificacao',
+  'periodo_bate_competencia', 'cnpj_bate_cadastro', 'inscricao_bate_cadastro', 'referencia_bate_competencia',
+  'dentro_do_prazo_ocorrencia', 'cnpj_completo_bate_estabelecimento', 'apuracao_icms_bate_focco', 'apuracao_ipi_bate_focco',
+  'sem_movimento_coerente', 'codigo_receita_bate_parametrizacao', 'faturamento_bate_enquadramento',
+  'debito_bate_apuracao_pis_cofins', 'resultado_periodo_coerente', 'campo_contem_texto', 'receita_bate_focco',
 ];
 
 const VINCULOS: VinculoModuloLegado[] = ['', 'balancete', 'certificado', 'atividade_fiscal', 'processo_tramita', 'intimacao'];
@@ -45,6 +62,7 @@ function vazio(): AtivModeloIn {
     regraInterna: regraPadrao('dia_util_mes'), regraLegal: null, deslocamentoMesLegal: 0, deslocamentoMesInterno: 0,
     calendarioInternoId: null, calendarioLegalId: null,
     responsavelPadrao: '', revisorPadrao: '', revisaoObrigatoria: false, evidenciaObrigatoria: false,
+    porEstabelecimento: false, checklistPrefeituras: false,
     referenciaNormativa: '', vinculoModuloLegado: '', vigenciaInicio: '', vigenciaFim: '', ativo: true,
     checklist: [], dependencias: [],
   };
@@ -57,6 +75,7 @@ function paraEntrada(m: AtivModelo): AtivModeloIn {
     deslocamentoMesLegal: m.deslocamentoMesLegal, deslocamentoMesInterno: m.deslocamentoMesInterno,
     calendarioInternoId: m.calendarioInternoId, calendarioLegalId: m.calendarioLegalId, responsavelPadrao: m.responsavelPadrao,
     revisorPadrao: m.revisorPadrao, revisaoObrigatoria: m.revisaoObrigatoria, evidenciaObrigatoria: m.evidenciaObrigatoria,
+    porEstabelecimento: m.porEstabelecimento, checklistPrefeituras: m.checklistPrefeituras,
     referenciaNormativa: m.referenciaNormativa, vinculoModuloLegado: m.vinculoModuloLegado, vigenciaInicio: m.vigenciaInicio,
     vigenciaFim: m.vigenciaFim, ativo: m.ativo,
     checklist: m.checklist.map((c) => ({ ordem: c.ordem, texto: c.texto, obrigatorio: c.obrigatorio })),
@@ -101,6 +120,12 @@ export default function CatalogoPage() {
           <div className="hint go-ajuda">
             Catálogo canônico de atividades (modelo reutilizável, não uma execução): periodicidade, prazo interno e legal,
             calendário, responsável/revisor padrão e vínculo com o módulo legado, se esta atividade já existir lá.
+            <br />Para a atividade aparecer de fato no Planejamento Mensal de uma empresa: 1) vincule-a a um perfil
+            (Utilitários › Perfis) e a empresa precisa usar esse perfil (Cadastros › Empresas), ou cadastre uma exceção
+            pontual direto na empresa; 2) garanta um responsável padrão (aqui no modelo, no vínculo do perfil ou na
+            exceção) — sem isso a aprovação do mês trava; 3) se o modelo for "por estabelecimento", a empresa precisa
+            ter estabelecimento cadastrado; 4) a competência precisa estar liberada (ou gerada de novo, pelo próprio
+            Planejamento Mensal, se o vínculo foi feito depois do mês já liberado).
           </div>
           <div className="row">
             <label className="go-busca-in">
@@ -242,8 +267,23 @@ function EditorModelo({ alvo, onFechar, onSalvo }: { alvo: AtivModelo | null; on
           onChange={(e) => setV({ ...v, revisaoObrigatoria: e.target.checked })} /> Revisão obrigatória</label></div>
         <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.evidenciaObrigatoria}
           onChange={(e) => setV({ ...v, evidenciaObrigatoria: e.target.checked })} /> Evidência obrigatória</label></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.porEstabelecimento}
+          onChange={(e) => setV({ ...v, porEstabelecimento: e.target.checked })} /> Vínculo por estabelecimento</label>
+          <span className="hint">Gera uma ocorrência por estabelecimento cadastrado da empresa, em vez de uma por empresa.</span></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.checklistPrefeituras}
+          onChange={(e) => setV({ ...v, checklistPrefeituras: e.target.checked })} /> Checklist por prefeitura</label>
+          <span className="hint">O checklist de cada ocorrência vira uma linha por prefeitura ativa (cadastro global), em vez
+            dos itens fixos abaixo — ex.: Encerramento de ISS.</span></div>
         <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.ativo}
           onChange={(e) => setV({ ...v, ativo: e.target.checked })} /> Ativa</label></div>
+
+        <div className="field narrow"><label htmlFor="cat-vig-inicio">Vigência — início</label>
+          <input id="cat-vig-inicio" className="input" type="month" value={vigenciaParaMes(v.vigenciaInicio)}
+            onChange={(e) => setV({ ...v, vigenciaInicio: mesParaVigenciaInicio(e.target.value) })} /></div>
+        <div className="field narrow"><label htmlFor="cat-vig-fim">Vigência — fim</label>
+          <input id="cat-vig-fim" className="input" type="month" value={vigenciaParaMes(v.vigenciaFim)}
+            onChange={(e) => setV({ ...v, vigenciaFim: mesParaVigenciaFim(e.target.value) })} /></div>
+        <div className="hint go-largo">Deixe em branco para valer sempre. Fora da vigência, a atividade não entra na geração do planejamento.</div>
 
         <div className="field"><label htmlFor="cat-vinculo">Vínculo com módulo legado</label>
           <select id="cat-vinculo" className="select" value={v.vinculoModuloLegado}
@@ -268,22 +308,26 @@ function EditorModelo({ alvo, onFechar, onSalvo }: { alvo: AtivModelo | null; on
 
         <div className="field go-largo">
           <label>Checklist</label>
-          <div className="stack">
-            {v.checklist.map((item, i) => (
-              <div key={i} className="row">
-                <input className="input" value={item.texto} placeholder="item do checklist"
-                  onChange={(e) => setV({ ...v, checklist: v.checklist.map((c, j) => (j === i ? { ...c, texto: e.target.value } : c)) })} />
-                <button type="button" className="btn icon ghost" aria-label="Remover item"
-                  onClick={() => setV({ ...v, checklist: v.checklist.filter((_, j) => j !== i) })}>
-                  <X size={14} strokeWidth={1.75} aria-hidden />
-                </button>
-              </div>
-            ))}
-            <button type="button" className="btn small ghost"
-              onClick={() => setV({ ...v, checklist: [...v.checklist, { ordem: v.checklist.length, texto: '', obrigatorio: true }] })}>
-              <Plus size={13} strokeWidth={1.75} aria-hidden /> Adicionar item
-            </button>
-          </div>
+          {v.checklistPrefeituras ? (
+            <div className="hint">Montado automaticamente a partir do cadastro de prefeituras ativas — nada a editar aqui.</div>
+          ) : (
+            <div className="stack">
+              {v.checklist.map((item, i) => (
+                <div key={i} className="row">
+                  <input className="input" value={item.texto} placeholder="item do checklist"
+                    onChange={(e) => setV({ ...v, checklist: v.checklist.map((c, j) => (j === i ? { ...c, texto: e.target.value } : c)) })} />
+                  <button type="button" className="btn icon ghost" aria-label="Remover item"
+                    onClick={() => setV({ ...v, checklist: v.checklist.filter((_, j) => j !== i) })}>
+                    <X size={14} strokeWidth={1.75} aria-hidden />
+                  </button>
+                </div>
+              ))}
+              <button type="button" className="btn small ghost"
+                onClick={() => setV({ ...v, checklist: [...v.checklist, { ordem: v.checklist.length, texto: '', obrigatorio: true }] })}>
+                <Plus size={13} strokeWidth={1.75} aria-hidden /> Adicionar item
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </Modal>
@@ -338,10 +382,11 @@ function PreVisualizarModal({ modelo, empresas, onFechar }: {
   );
 }
 
-type AbaMotor = 'documentos' | 'regras';
+type AbaMotor = 'documentos' | 'regras' | 'codigos-mit' | 'prazos-mit' | 'codigos-receita' | 'prefeituras';
 
 function EditorMotorValidacao({ modelo, onFechar }: { modelo: AtivModelo; onFechar: () => void }) {
   const [aba, setAba] = useState<AbaMotor>('documentos');
+  const ehMit = modelo.codigo === 'mit';
   const [tipos, setTipos] = useState<TipoDocumento[] | null>(null);
   const [regras, setRegras] = useState<RegraValidacao[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -390,8 +435,31 @@ function EditorMotorValidacao({ modelo, onFechar }: { modelo: AtivModelo; onFech
         <button type="button" role="tab" aria-selected={aba === 'regras'} className={aba === 'regras' ? 'on' : ''} onClick={() => setAba('regras')}>
           Regras de validação
         </button>
+        {ehMit && (
+          <>
+            <button type="button" role="tab" aria-selected={aba === 'codigos-mit'} className={aba === 'codigos-mit' ? 'on' : ''} onClick={() => setAba('codigos-mit')}>
+              Códigos MIT
+            </button>
+            <button type="button" role="tab" aria-selected={aba === 'prazos-mit'} className={aba === 'prazos-mit' ? 'on' : ''} onClick={() => setAba('prazos-mit')}>
+              Prazos do MIT
+            </button>
+            <button type="button" role="tab" aria-selected={aba === 'codigos-receita'} className={aba === 'codigos-receita' ? 'on' : ''} onClick={() => setAba('codigos-receita')}>
+              Códigos de receita
+            </button>
+          </>
+        )}
+        {modelo.checklistPrefeituras && (
+          <button type="button" role="tab" aria-selected={aba === 'prefeituras'} className={aba === 'prefeituras' ? 'on' : ''} onClick={() => setAba('prefeituras')}>
+            Prefeituras
+          </button>
+        )}
       </div>
       {erro && <div className="notice err section-gap">{erro}</div>}
+
+      {aba === 'codigos-mit' && <AbaCodigosMit />}
+      {aba === 'prazos-mit' && <AbaPrazosMit />}
+      {aba === 'codigos-receita' && <AbaCodigosReceita />}
+      {aba === 'prefeituras' && <AbaPrefeituras />}
 
       {aba === 'documentos' && (
         <div className="section-gap">
@@ -468,8 +536,456 @@ function EditorMotorValidacao({ modelo, onFechar }: { modelo: AtivModelo; onFech
   );
 }
 
+// Dados de apoio do motor de validação do MIT que mudam com o uso (código novo, prazo do mês) — diferente
+// das abas acima, que cadastram os tipos de documento e as regras em si.
+function AbaCodigosMit() {
+  const podeEditar = usePodeEditar();
+  const { toast } = useToast();
+  const [itens, setItens] = useState<MitCodigo[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [editando, setEditando] = useState<MitCodigo | 'novo' | null>(null);
+
+  const carregar = () => validacaoApi.mitCodigos().then((l) => { setItens(l); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
+  useEffect(() => { carregar(); }, []);
+
+  const excluir = async (id: number) => {
+    if (!window.confirm('Excluir este código?')) return;
+    try {
+      await validacaoApi.excluirMitCodigo(id);
+      carregar(); toast('Código excluído.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  return (
+    <div className="section-gap">
+      <div className="row spread">
+        <div className="hint go-ajuda">Significado dos códigos usados pelo MIT (ex.: formaTributacao=1 é "Real Trimestral"). Código não
+          cadastrado vira alerta na validação ("código não mapeado"), nunca é presumido.</div>
+        <button type="button" className="btn primary small" disabled={!podeEditar} onClick={() => setEditando('novo')}>
+          <Plus size={14} strokeWidth={1.75} aria-hidden /> Cadastrar
+        </button>
+      </div>
+      {erro && <div className="notice err section-gap">{erro}</div>}
+      <div className="twrap tall section-gap">
+        <table className="t">
+          <thead><tr><th>Campo</th><th>Código</th><th>Significado</th><th>Regime relacionado</th><th>Situação</th><th /></tr></thead>
+          <tbody>
+            {(itens ?? []).map((c) => (
+              <tr key={c.id} className={c.ativo ? '' : 'muted'}>
+                <td className="mono">{c.campo}</td><td className="mono">{c.codigo}</td><td>{c.significado}</td>
+                <td>{c.regimeRelacionado || <span className="hint">—</span>}</td><td>{c.ativo ? 'Ativo' : 'Inativo'}</td>
+                <td className="go-acoes">
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditando(c)}>
+                    <Pencil size={13} strokeWidth={1.75} aria-hidden /></button>
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => void excluir(c.id)}>
+                    <Trash2 size={13} strokeWidth={1.75} aria-hidden /></button>
+                </td>
+              </tr>
+            ))}
+            {itens && !itens.length && <tr><td className="empty-cell" colSpan={6}>Nenhum código cadastrado.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {editando && (
+        <EditorCodigoMit alvo={editando === 'novo' ? null : editando} onFechar={() => setEditando(null)}
+          onSalvo={() => { setEditando(null); carregar(); toast('Código salvo.', 'ok'); }} />
+      )}
+    </div>
+  );
+}
+
+function EditorCodigoMit({ alvo, onFechar, onSalvo }: { alvo: MitCodigo | null; onFechar: () => void; onSalvo: () => void }) {
+  const { toast } = useToast();
+  const [v, setV] = useState<MitCodigoIn>(() => ({
+    campo: alvo?.campo ?? 'formaTributacao', codigo: alvo?.codigo ?? '', significado: alvo?.significado ?? '',
+    regimeRelacionado: alvo?.regimeRelacionado ?? '', ativo: alvo?.ativo ?? true,
+  }));
+  const [salvando, setSalvando] = useState(false);
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await validacaoApi.gravarMitCodigo(alvo?.id ?? null, v);
+      onSalvo();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Código MIT`} onFechar={onFechar}
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field"><label htmlFor="mc-campo">Campo *</label>
+          <select id="mc-campo" className="select" value={v.campo} disabled={!!alvo} onChange={(e) => setV({ ...v, campo: e.target.value as CampoMitCodigo })}>
+            {CAMPOS_MIT_CODIGO.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="mc-codigo">Código *</label>
+          <input id="mc-codigo" className="input" value={v.codigo} disabled={!!alvo} onChange={(e) => setV({ ...v, codigo: e.target.value })} /></div>
+        <div className="field go-largo"><label htmlFor="mc-significado">Significado *</label>
+          <input id="mc-significado" className="input" value={v.significado} onChange={(e) => setV({ ...v, significado: e.target.value })} /></div>
+        <div className="field"><label htmlFor="mc-regime">Regime relacionado (opcional)</label>
+          <input id="mc-regime" className="input" placeholder="ex.: Lucro Real" value={v.regimeRelacionado}
+            onChange={(e) => setV({ ...v, regimeRelacionado: e.target.value })} />
+          <div className="hint">Só usado por formaTributacao, para comparar com o regime cadastrado da empresa (D1).</div></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.ativo} onChange={(e) => setV({ ...v, ativo: e.target.checked })} /> Ativo</label></div>
+      </div>
+    </Modal>
+  );
+}
+
+// Catálogo global (não por empresa) do código de receita esperado por tributo/regime — checagem secundária
+// do MIT (o código declarado no débito batendo com o esperado pela parametrização tributária da empresa).
+// Combinação sem linha aqui (ex. Simples Nacional, PIS/COFINS misto) é proposital: a checagem vira "não
+// verificado", nunca falha sozinha por falta de cadastro.
+function AbaCodigosReceita() {
+  const podeEditar = usePodeEditar();
+  const { toast } = useToast();
+  const [itens, setItens] = useState<CodigoReceita[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [editando, setEditando] = useState<CodigoReceita | 'novo' | null>(null);
+
+  const carregar = () => catalogoApi.codigosReceita().then((l) => { setItens(l); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
+  useEffect(() => { carregar(); }, []);
+
+  const excluir = async (id: number) => {
+    if (!window.confirm('Excluir este código de receita?')) return;
+    try {
+      await catalogoApi.excluirCodigoReceita(id);
+      carregar(); toast('Código de receita excluído.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  return (
+    <div className="section-gap">
+      <div className="row spread">
+        <div className="hint go-ajuda">Código de receita esperado por tributo e regime — a checagem secundária do MIT compara com o código
+          declarado no débito. Sem linha para a combinação (ex.: Simples Nacional), a checagem só vira "não verificado".</div>
+        <button type="button" className="btn primary small" disabled={!podeEditar} onClick={() => setEditando('novo')}>
+          <Plus size={14} strokeWidth={1.75} aria-hidden /> Cadastrar
+        </button>
+      </div>
+      {erro && <div className="notice err section-gap">{erro}</div>}
+      <div className="twrap tall section-gap">
+        <table className="t">
+          <thead><tr><th>Tributo</th><th>Tributação do lucro</th><th>Enquadramento</th><th>Momento</th><th>Regime PIS/COFINS</th>
+            <th>Código</th><th>Vigência</th><th>Situação</th><th /></tr></thead>
+          <tbody>
+            {(itens ?? []).map((c) => (
+              <tr key={c.id} className={c.ativo ? '' : 'muted'}>
+                <td>{c.tributo}</td>
+                <td>{c.tributacaoLucro ? ROTULO_TRIBUTACAO_LUCRO[c.tributacaoLucro] : <span className="hint">—</span>}</td>
+                <td>{ROTULO_ENQUADRAMENTO_LUCRO_REAL[c.enquadramentoLucroReal]}</td>
+                <td>{ROTULO_MOMENTO_APURACAO[c.momentoApuracao]}</td>
+                <td>{c.regimePisCofins ? ROTULO_REGIME_PIS_COFINS[c.regimePisCofins] : <span className="hint">—</span>}</td>
+                <td className="mono">{c.codigo}</td>
+                <td>{c.vigenciaInicio}{c.vigenciaFim ? ` a ${c.vigenciaFim}` : ''}</td>
+                <td>{c.ativo ? 'Ativo' : 'Inativo'}</td>
+                <td className="go-acoes">
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditando(c)}>
+                    <Pencil size={13} strokeWidth={1.75} aria-hidden /></button>
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => void excluir(c.id)}>
+                    <Trash2 size={13} strokeWidth={1.75} aria-hidden /></button>
+                </td>
+              </tr>
+            ))}
+            {itens && !itens.length && <tr><td className="empty-cell" colSpan={9}>Nenhum código de receita cadastrado.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {editando && (
+        <EditorCodigoReceita alvo={editando === 'novo' ? null : editando} onFechar={() => setEditando(null)}
+          onSalvo={() => { setEditando(null); carregar(); toast('Código de receita salvo.', 'ok'); }} />
+      )}
+    </div>
+  );
+}
+
+function EditorCodigoReceita({ alvo, onFechar, onSalvo }: { alvo: CodigoReceita | null; onFechar: () => void; onSalvo: () => void }) {
+  const { toast } = useToast();
+  const [v, setV] = useState<CodigoReceitaIn>(() => ({
+    tributo: alvo?.tributo ?? 'IRPJ', tributacaoLucro: alvo?.tributacaoLucro ?? '',
+    enquadramentoLucroReal: alvo?.enquadramentoLucroReal ?? '', momentoApuracao: alvo?.momentoApuracao ?? '',
+    regimePisCofins: alvo?.regimePisCofins ?? '', codigo: alvo?.codigo ?? '',
+    vigenciaInicio: alvo?.vigenciaInicio ?? '2025-01', vigenciaFim: alvo?.vigenciaFim ?? '', ativo: alvo?.ativo ?? true,
+  }));
+  const [salvando, setSalvando] = useState(false);
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await catalogoApi.gravarCodigoReceita(alvo?.id ?? null, v);
+      onSalvo();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Código de receita`} onFechar={onFechar}
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field"><label htmlFor="cr-tributo">Tributo *</label>
+          <select id="cr-tributo" className="select" value={v.tributo} onChange={(e) => setV({ ...v, tributo: e.target.value as TributoReceita })}>
+            {TRIBUTOS_RECEITA.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="cr-codigo">Código *</label>
+          <input id="cr-codigo" className="input" value={v.codigo} onChange={(e) => setV({ ...v, codigo: e.target.value })} /></div>
+        <div className="field"><label htmlFor="cr-tl">Tributação do lucro</label>
+          <select id="cr-tl" className="select" value={v.tributacaoLucro}
+            onChange={(e) => setV({ ...v, tributacaoLucro: e.target.value as TributacaoLucro | '' })}>
+            <option value="">(não se aplica — ex.: PIS/COFINS)</option>
+            {TRIBUTACOES_LUCRO.map((t) => <option key={t} value={t}>{ROTULO_TRIBUTACAO_LUCRO[t]}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="cr-enq">Enquadramento (Real)</label>
+          <select id="cr-enq" className="select" value={v.enquadramentoLucroReal}
+            onChange={(e) => setV({ ...v, enquadramentoLucroReal: e.target.value as EnquadramentoLucroReal })}>
+            {ENQUADRAMENTOS_LUCRO_REAL.map((o) => <option key={o} value={o}>{ROTULO_ENQUADRAMENTO_LUCRO_REAL[o]}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="cr-momento">Momento (Real Anual)</label>
+          <select id="cr-momento" className="select" value={v.momentoApuracao}
+            onChange={(e) => setV({ ...v, momentoApuracao: e.target.value as MomentoApuracao })}>
+            {MOMENTOS_APURACAO.map((o) => <option key={o} value={o}>{ROTULO_MOMENTO_APURACAO[o]}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="cr-pc">Regime PIS/COFINS</label>
+          <select id="cr-pc" className="select" value={v.regimePisCofins}
+            onChange={(e) => setV({ ...v, regimePisCofins: e.target.value as RegimePisCofins | '' })}>
+            <option value="">(não se aplica — ex.: IRPJ/CSLL)</option>
+            {REGIMES_PIS_COFINS.map((r) => <option key={r} value={r}>{ROTULO_REGIME_PIS_COFINS[r]}</option>)}
+          </select></div>
+        <div className="field"><label htmlFor="cr-vi">Vigência início (AAAA-MM)</label>
+          <input id="cr-vi" className="input" placeholder="2025-01" value={v.vigenciaInicio}
+            onChange={(e) => setV({ ...v, vigenciaInicio: e.target.value })} /></div>
+        <div className="field"><label htmlFor="cr-vf">Vigência fim (opcional)</label>
+          <input id="cr-vf" className="input" placeholder="AAAA-MM" value={v.vigenciaFim}
+            onChange={(e) => setV({ ...v, vigenciaFim: e.target.value })} /></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.ativo} onChange={(e) => setV({ ...v, ativo: e.target.checked })} /> Ativo</label></div>
+      </div>
+    </Modal>
+  );
+}
+
+// Catálogo global (não por empresa) de prefeituras — alimenta o checklist de modelos com `checklistPrefeituras`
+// (ex.: Encerramento de ISS): uma linha por prefeitura ativa, marcada manualmente todo mês conforme movimentou.
+function AbaPrefeituras() {
+  const podeEditar = usePodeEditar();
+  const { toast } = useToast();
+  const [itens, setItens] = useState<Prefeitura[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [editando, setEditando] = useState<Prefeitura | 'novo' | null>(null);
+
+  const carregar = () => catalogoApi.prefeituras().then((l) => { setItens(l); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
+  useEffect(() => { carregar(); }, []);
+
+  const excluir = async (id: number) => {
+    if (!window.confirm('Excluir esta prefeitura?')) return;
+    try {
+      await catalogoApi.excluirPrefeitura(id);
+      carregar(); toast('Prefeitura excluída.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  return (
+    <div className="section-gap">
+      <div className="row spread">
+        <div className="hint go-ajuda">Prefeituras ativas viram uma linha no checklist de cada ocorrência — marque manualmente
+          quais movimentaram no mês. Para parar de aparecer em ocorrências novas, desative em vez de excluir.</div>
+        <button type="button" className="btn primary small" disabled={!podeEditar} onClick={() => setEditando('novo')}>
+          <Plus size={14} strokeWidth={1.75} aria-hidden /> Cadastrar
+        </button>
+      </div>
+      {erro && <div className="notice err section-gap">{erro}</div>}
+      <div className="twrap tall section-gap">
+        <table className="t">
+          <thead><tr><th>Nome</th><th>UF</th><th>Situação</th><th /></tr></thead>
+          <tbody>
+            {(itens ?? []).map((p) => (
+              <tr key={p.id} className={p.ativa ? '' : 'muted'}>
+                <td className="go-titulo">{p.nome}</td>
+                <td className="mono">{p.uf}</td>
+                <td>{p.ativa ? 'Ativa' : 'Inativa'}</td>
+                <td className="go-acoes">
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditando(p)}>
+                    <Pencil size={13} strokeWidth={1.75} aria-hidden /></button>
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => void excluir(p.id)}>
+                    <Trash2 size={13} strokeWidth={1.75} aria-hidden /></button>
+                </td>
+              </tr>
+            ))}
+            {itens && !itens.length && <tr><td className="empty-cell" colSpan={4}>Nenhuma prefeitura cadastrada.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {editando && (
+        <EditorPrefeitura alvo={editando === 'novo' ? null : editando} onFechar={() => setEditando(null)}
+          onSalvo={() => { setEditando(null); carregar(); toast('Prefeitura salva.', 'ok'); }} />
+      )}
+    </div>
+  );
+}
+
+function EditorPrefeitura({ alvo, onFechar, onSalvo }: { alvo: Prefeitura | null; onFechar: () => void; onSalvo: () => void }) {
+  const { toast } = useToast();
+  const [v, setV] = useState<PrefeituraIn>(() => ({ nome: alvo?.nome ?? '', uf: alvo?.uf ?? '', ativa: alvo?.ativa ?? true }));
+  const [salvando, setSalvando] = useState(false);
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await catalogoApi.gravarPrefeitura(alvo?.id ?? null, v);
+      onSalvo();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Prefeitura`} onFechar={onFechar}
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={salvando || !v.nome}
+            onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field go-largo"><label htmlFor="pref-nome">Nome *</label>
+          <input id="pref-nome" className="input" value={v.nome} onChange={(e) => setV({ ...v, nome: e.target.value })} /></div>
+        <div className="field narrow"><label htmlFor="pref-uf">UF</label>
+          <input id="pref-uf" className="input" maxLength={2} value={v.uf} onChange={(e) => setV({ ...v, uf: e.target.value.toUpperCase() })} /></div>
+        <div className="field narrow"><label className="go-check"><input type="checkbox" checked={v.ativa} onChange={(e) => setV({ ...v, ativa: e.target.checked })} /> Ativa</label></div>
+      </div>
+    </Modal>
+  );
+}
+
+function AbaPrazosMit() {
+  const podeEditar = usePodeEditar();
+  const { toast } = useToast();
+  const [itens, setItens] = useState<MitPrazo[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [editando, setEditando] = useState<MitPrazo | 'novo' | null>(null);
+
+  const carregar = () => validacaoApi.mitPrazos().then((l) => { setItens(l); setErro(null); }).catch((e) => setErro(mensagemErro(e)));
+  useEffect(() => { carregar(); }, []);
+
+  const excluir = async (id: number) => {
+    if (!window.confirm('Excluir este prazo?')) return;
+    try {
+      await validacaoApi.excluirMitPrazo(id);
+      carregar(); toast('Prazo excluído.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  return (
+    <div className="section-gap">
+      <div className="row spread">
+        <div className="hint go-ajuda">Dia-limite do encerramento do MIT por competência (interno e legal). Sem prazo cadastrado para o mês, a
+          checagem de prazo fica "não verificado".</div>
+        <button type="button" className="btn primary small" disabled={!podeEditar} onClick={() => setEditando('novo')}>
+          <Plus size={14} strokeWidth={1.75} aria-hidden /> Cadastrar
+        </button>
+      </div>
+      {erro && <div className="notice err section-gap">{erro}</div>}
+      <div className="twrap tall section-gap">
+        <table className="t">
+          <thead><tr><th>Competência</th><th>Dia-limite interno</th><th>Dia-limite legal</th><th /></tr></thead>
+          <tbody>
+            {(itens ?? []).map((p) => (
+              <tr key={p.id}>
+                <td>{p.competencia}</td><td>{p.diaLimiteInterno ?? <span className="hint">—</span>}</td>
+                <td>{p.diaLimiteLegal ?? <span className="hint">—</span>}</td>
+                <td className="go-acoes">
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => setEditando(p)}>
+                    <Pencil size={13} strokeWidth={1.75} aria-hidden /></button>
+                  <button type="button" className="btn small ghost" disabled={!podeEditar} onClick={() => void excluir(p.id)}>
+                    <Trash2 size={13} strokeWidth={1.75} aria-hidden /></button>
+                </td>
+              </tr>
+            ))}
+            {itens && !itens.length && <tr><td className="empty-cell" colSpan={4}>Nenhum prazo cadastrado.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {editando && (
+        <EditorPrazoMit alvo={editando === 'novo' ? null : editando} onFechar={() => setEditando(null)}
+          onSalvo={() => { setEditando(null); carregar(); toast('Prazo salvo.', 'ok'); }} />
+      )}
+    </div>
+  );
+}
+
+function EditorPrazoMit({ alvo, onFechar, onSalvo }: { alvo: MitPrazo | null; onFechar: () => void; onSalvo: () => void }) {
+  const { toast } = useToast();
+  const [v, setV] = useState<MitPrazoIn>(() => ({
+    competencia: alvo?.competencia ?? '', diaLimiteInterno: alvo?.diaLimiteInterno ?? null, diaLimiteLegal: alvo?.diaLimiteLegal ?? null,
+  }));
+  const [salvando, setSalvando] = useState(false);
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await validacaoApi.gravarMitPrazo(alvo?.id ?? null, v);
+      onSalvo();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <Modal aberto titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Prazo do MIT`} onFechar={onFechar}
+      rodape={(
+        <>
+          <button type="button" className="btn" onClick={onFechar}>Cancelar</button>
+          <button type="button" className="btn primary" disabled={salvando} onClick={() => { void salvar(); }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        </>
+      )}>
+      <div className="fields go-form">
+        <div className="field"><label htmlFor="mp-competencia">Competência * (AAAA-MM)</label>
+          <input id="mp-competencia" className="input" type="month" value={v.competencia} disabled={!!alvo}
+            onChange={(e) => setV({ ...v, competencia: e.target.value })} /></div>
+        <div className="field narrow"><label htmlFor="mp-interno">Dia-limite interno</label>
+          <input id="mp-interno" className="input" type="number" min={1} max={31} value={v.diaLimiteInterno ?? ''}
+            onChange={(e) => setV({ ...v, diaLimiteInterno: e.target.value ? Number(e.target.value) : null })} /></div>
+        <div className="field narrow"><label htmlFor="mp-legal">Dia-limite legal</label>
+          <input id="mp-legal" className="input" type="number" min={1} max={31} value={v.diaLimiteLegal ?? ''}
+            onChange={(e) => setV({ ...v, diaLimiteLegal: e.target.value ? Number(e.target.value) : null })} /></div>
+      </div>
+    </Modal>
+  );
+}
+
 function campoVazio(ordem: number): TipoDocumentoCampoIn {
-  return { campo: '', rotulo: '', tipoDado: 'texto', xpath: '', repeticaoXpath: '', rotuloAncora: '', captura: '', pagina: null, ordem };
+  return {
+    campo: '', rotulo: '', tipoDado: 'texto', xpath: '', repeticaoXpath: '', rotuloAncora: '', captura: '',
+    area: null, pagina: null, ordem,
+  };
 }
 
 function EditorTipoDocumento({ modeloId, alvo, onFechar, onSalvo }: {
@@ -481,7 +997,7 @@ function EditorTipoDocumento({ modeloId, alvo, onFechar, onSalvo }: {
         codigo: alvo.codigo, nome: alvo.nome, formato: alvo.formato, obrigatorio: alvo.obrigatorio, ativo: alvo.ativo,
         campos: alvo.campos.map((c) => ({
           campo: c.campo, rotulo: c.rotulo, tipoDado: c.tipoDado, xpath: c.xpath, repeticaoXpath: c.repeticaoXpath,
-          rotuloAncora: c.rotuloAncora, captura: c.captura, pagina: c.pagina, ordem: c.ordem,
+          rotuloAncora: c.rotuloAncora, captura: c.captura, area: c.area, pagina: c.pagina, ordem: c.ordem,
         })),
       }
     : { codigo: '', nome: '', formato: 'xml', obrigatorio: true, ativo: true, campos: [] }));
@@ -501,6 +1017,7 @@ function EditorTipoDocumento({ modeloId, alvo, onFechar, onSalvo }: {
 
   const mudarCampo = (i: number, patch: Partial<TipoDocumentoCampoIn>) =>
     setV({ ...v, campos: v.campos.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const [mapeandoIndice, setMapeandoIndice] = useState<number | null>(null);
 
   return (
     <Modal aberto largo titulo={`${alvo ? 'Editar' : 'Cadastrar'} · Tipo de documento`} onFechar={onFechar}
@@ -546,6 +1063,11 @@ function EditorTipoDocumento({ modeloId, alvo, onFechar, onSalvo }: {
                     </select></div>
                   <div className="field narrow"><label htmlFor={`tdc-ordem-${i}`}>Ordem</label>
                     <input id={`tdc-ordem-${i}`} className="input" type="number" value={c.ordem} onChange={(e) => mudarCampo(i, { ordem: Number(e.target.value) })} /></div>
+                  <div className="field go-largo">
+                    <button type="button" className="btn small" onClick={() => setMapeandoIndice(i)}>
+                      <MapPin size={13} strokeWidth={1.75} aria-hidden /> Mapear no documento de exemplo
+                    </button>
+                  </div>
 
                   <div className="field go-largo"><label htmlFor={`tdc-xpath-${i}`}>XPath (XML)</label>
                     <input id={`tdc-xpath-${i}`} className="input" value={c.xpath} onChange={(e) => mudarCampo(i, { xpath: e.target.value })} /></div>
@@ -574,6 +1096,11 @@ function EditorTipoDocumento({ modeloId, alvo, onFechar, onSalvo }: {
           </button>
         </div>
       </div>
+      {mapeandoIndice !== null && (
+        <MapeadorDocumento formato={v.formato} tipoDado={v.campos[mapeandoIndice].tipoDado} tipoDocumentoCodigo={v.codigo}
+          onFechar={() => setMapeandoIndice(null)}
+          onConfirmar={(r) => { mudarCampo(mapeandoIndice, r); setMapeandoIndice(null); }} />
+      )}
     </Modal>
   );
 }
