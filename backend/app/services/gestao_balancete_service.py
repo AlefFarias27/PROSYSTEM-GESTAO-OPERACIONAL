@@ -1,7 +1,9 @@
 """Gestão Operacional › fechamento do balancete: a árvore do plano de contas do Focco de cada empresa, com a
 situação de cada conta analítica (nível 5) no mês — OK, Em andamento, Não se aplica ou Pendente de terceiros
-(o motivo vai em `obs`, obrigatório; `pendencia_resolvida_em` grava quando a conta sai dessa situação para
-outra); sem marca = pendente. As contas de cima (níveis 1 a 4) só resumem as de baixo (o navegador calcula).
+(exige pelo menos um comentário — ver `gestao_comentarios_service.py` — com o motivo da pendência;
+`pendencia_resolvida_em` grava quando a conta sai dessa situação para outra); sem marca = pendente. Comentários
+valem para qualquer situação, não só «pendente_terceiros». As contas de cima (níveis 1 a 4) só resumem as de
+baixo (o navegador calcula).
 
 Prazo = o Nº dia útil do mês seguinte à competência. Há o prazo geral e exceções por conta de qualquer nível
 (valem para ela e as de baixo); vale a conta mais específica — o código mais longo que é prefixo da analítica.
@@ -13,8 +15,9 @@ Responsável = por conta (ou geral) e por empresa (ou todas); na mesma conta, o 
 Prazo e responsável valem **a partir de uma competência** (o responsável pode mudar de um mês para o outro);
 regra vazia («herdar») a partir de um mês devolve a conta à regra de cima.
 
-Quem vê: o gestor (ver `gestao_service.eh_gestor`) vê todas as contas ou só as suas; os demais, só as contas
-de que são responsáveis no mês. Marca a situação o responsável pela conta no mês ou o gestor.
+Quem vê: o gestor (ver `gestao_service.eh_gestor`) vê todas as contas ou só as suas; os demais, as contas de
+que são responsáveis no mês e as de quem está abaixo deles na hierarquia de Setores (`gestao_service.
+visiveis_para`). Marca a situação o responsável pela conta no mês, um superior dele na hierarquia, ou o gestor.
 """
 from collections import defaultdict
 from dataclasses import dataclass
@@ -24,14 +27,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database_focco import FonteFoccoError
-from app.models.gestao import GestaoBalPrazo, GestaoBalResponsavel, GestaoBalSituacao, GestaoCalendario, GestaoCalendarioDia
+from app.models.gestao import (
+    GestaoBalCompetenciaOculta, GestaoBalPrazo, GestaoBalResponsavel, GestaoBalSituacao, GestaoCalendario,
+    GestaoCalendarioDia,
+)
 from app.schemas import SessionUser
 from app.schemas_gestao import (
     Balancete, CalendarioOpcao, ContaBalancete, MarcaBalanceteIn, PrazoBalancete, PrazoBalanceteIn, RegrasBalancete,
-    ResponsavelBalancete, ResponsavelBalanceteIn, ResumoBalancete, ResumoEmpresa, ResumoResponsavel,
+    RegrasExclusaoResultado, ResponsavelBalancete, ResponsavelBalanceteIn, ResumoBalancete, ResumoEmpresa, ResumoResponsavel,
 )
 from app.services.vencimento_service import dia_util  # relocado — ver docstring de vencimento_service
 from app.services import focco_service
+from app.services import gestao_comentarios_service as comentarios
 from app.services import gestao_service as gs
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
@@ -172,36 +179,49 @@ def _marcas(db: Session, empresa: str, competencia: str) -> dict[str, GestaoBalS
     return {m.conta: m for m in db.execute(q).scalars()}
 
 
-def _folha(no: No, mes: _Mes, responsavel: tuple[str, str], marca: GestaoBalSituacao | None) -> ContaBalancete:
+def chave_comentario(empresa: str, competencia: str, conta: str) -> str:
+    return f"{empresa}|{competencia}|{conta}"
+
+
+def _folha(no: No, mes: _Mes, responsavel: tuple[str, str], marca: GestaoBalSituacao | None, total_comentarios: int = 0) -> ContaBalancete:
     n, origem = mes.prazo(no.conta)
     return ContaBalancete(
         conta=no.conta, descricao=no.descricao, nivel=5, reduzido=no.reduzido, diaUtil=n, prazo=mes.data(n),
         origemPrazo=origem, responsavel=responsavel[0], origemResponsavel=responsavel[1],
-        situacao=marca.situacao if marca else "", obs=marca.obs if marca else "",
+        situacao=marca.situacao if marca else "", totalComentarios=total_comentarios,
         marcadoPor=marca.alterado_por if marca else "", marcadoEm=_iso(marca.alterado_em) if marca else None,
         pendenciaResolvidaEm=_iso(marca.pendencia_resolvida_em) if marca else None,
     )
 
 
 # ---------------------------------------------------------------- consulta e marcação ----
+def competencia_oculta(db: Session, competencia: str) -> bool:
+    return db.get(GestaoBalCompetenciaOculta, competencia) is not None
+
+
 def balancete(db: Session, u: SessionUser, empresa: str, competencia: str, escopo: str, nos: list[No]) -> Balancete:
-    todos = escopo == "todos" and gs.eh_gestor(db, u)
-    eu = gs.login(u)
+    visiveis, escopo_out = gs.escopo_visivel(db, u, escopo)
+    if competencia_oculta(db, competencia):
+        return Balancete(empresa=empresa, competencia=competencia, escopo=escopo_out,
+                         diaUtilGeral=None, prazoGeral="", calendario="", contas=[], gerada=False)
     mes = _Mes(db, competencia)
     marcas = _marcas(db, empresa, competencia)
+    chaves = [chave_comentario(empresa, competencia, no.conta) for no in nos if no.nivel == 5]
+    contagens = comentarios.contagem(db, "balancete", chaves)
     folhas: dict[str, ContaBalancete] = {}
     for no in nos:
         if no.nivel != 5:
             continue
         resp = mes.responsavel(empresa, no.conta)
-        if todos or resp[0] == eu:
-            folhas[no.conta] = _folha(no, mes, resp, marcas.get(no.conta))
+        if visiveis is None or resp[0] in visiveis:
+            total = contagens.get(chave_comentario(empresa, competencia, no.conta), 0)
+            folhas[no.conta] = _folha(no, mes, resp, marcas.get(no.conta), total)
     # Sintéticas: só as que têm alguma analítica visível embaixo.
     acima = {k[:n] for k in folhas for n in range(1, len(k))}
     contas = [folhas[no.conta] if no.nivel == 5 else ContaBalancete(conta=no.conta, descricao=no.descricao, nivel=no.nivel,
                                                                       reduzido=no.reduzido)
               for no in nos if no.conta in folhas or (no.nivel < 5 and no.conta in acima)]
-    return Balancete(empresa=empresa, competencia=competencia, escopo="todos" if todos else "meus",
+    return Balancete(empresa=empresa, competencia=competencia, escopo=escopo_out,
                      diaUtilGeral=mes.dia_geral, prazoGeral=mes.data(mes.dia_geral), calendario=mes.calendario, contas=contas)
 
 
@@ -211,9 +231,13 @@ def marcar(db: Session, u: SessionUser, body: MarcaBalanceteIn, nos: list[No]) -
         raise RegraGestao(f"A conta {body.conta} não é analítica ativa no plano desta empresa no Focco.")
     mes = _Mes(db, body.competencia)
     resp = mes.responsavel(body.empresa, body.conta)
-    eu = gs.login(u)
-    if resp[0] != eu and not gs.eh_gestor(db, u):
+    if resp[0] not in gs.meus_e_subordinados(db, u) and not gs.eh_gestor(db, u):
         raise SemPermissao("Só o responsável pela conta no mês ou o gestor marca a situação.")
+    eu = gs.login(u)
+    chave = chave_comentario(body.empresa, body.competencia, body.conta)
+    total = comentarios.contagem(db, "balancete", [chave]).get(chave, 0)
+    if body.situacao == "pendente_terceiros" and total == 0:
+        raise RegraGestao("Pendente de terceiros precisa de pelo menos um comentário com o motivo da pendência.")
     m = _marcas(db, body.empresa, body.competencia).get(body.conta)
     if not body.situacao:
         if m is not None:
@@ -224,7 +248,7 @@ def marcar(db: Session, u: SessionUser, body: MarcaBalanceteIn, nos: list[No]) -
         if m is None:
             m = GestaoBalSituacao(empresa=body.empresa, competencia=body.competencia, conta=body.conta)
             db.add(m)
-        m.situacao, m.obs, m.alterado_por, m.alterado_em = body.situacao, body.obs, eu, datetime.now(timezone.utc)
+        m.situacao, m.alterado_por, m.alterado_em = body.situacao, eu, datetime.now(timezone.utc)
         if body.situacao == "pendente_terceiros":
             m.pendencia_resolvida_em = None
         elif saia_de_terceiros:
@@ -233,14 +257,15 @@ def marcar(db: Session, u: SessionUser, body: MarcaBalanceteIn, nos: list[No]) -
     # Vínculo com o Planejamento de Atividades (Fase 3) — nunca falha a marcação em si, ver docstring do módulo.
     from app.services import gestao_sync_service
     gestao_sync_service.sincronizar(db, "balancete", body.conta, body.competencia, body.situacao)
-    return _folha(no, mes, resp, m)
+    return _folha(no, mes, resp, m, total)
 
 
 def resumo(db: Session, u: SessionUser, competencia: str, escopo: str) -> ResumoBalancete:
     """Por empresa e responsável: contas, concluídas (OK + não se aplica), em andamento, pendentes, em atraso e o
     próximo prazo em aberto — para a visão geral."""
-    todos = escopo == "todos" and gs.eh_gestor(db, u)
-    eu = gs.login(u)
+    visiveis, escopo_out = gs.escopo_visivel(db, u, escopo)
+    if competencia_oculta(db, competencia):
+        return ResumoBalancete(competencia=competencia, escopo=escopo_out, prazoGeral="", empresas=[], gerada=False)
     mes = _Mes(db, competencia)
     hoje = date.today().isoformat()
     saida: list[ResumoEmpresa] = []
@@ -257,15 +282,16 @@ def resumo(db: Session, u: SessionUser, competencia: str, escopo: str) -> Resumo
             if no.nivel != 5:
                 continue
             resp = mes.responsavel(e.chave, no.conta)[0]
-            if not todos and resp != eu:
+            if visiveis is not None and resp not in visiveis:
                 continue
-            r = por.setdefault(resp, {"total": 0, "concluidas": 0, "andamento": 0, "pendentes": 0, "atrasadas": 0, "proximo": ""})
+            r = por.setdefault(resp, {"total": 0, "concluidas": 0, "andamento": 0, "pendentes": 0,
+                                      "pendentesTerceiros": 0, "atrasadas": 0, "proximo": ""})
             sit = marcas[no.conta].situacao if no.conta in marcas else ""
             r["total"] += 1
             if sit in ("ok", "na"):
                 r["concluidas"] += 1
                 continue
-            r["andamento" if sit == "andamento" else "pendentes"] += 1
+            r["andamento" if sit == "andamento" else "pendentesTerceiros" if sit == "pendente_terceiros" else "pendentes"] += 1
             prazo = mes.data(mes.prazo(no.conta)[0])
             if prazo and prazo < hoje:
                 r["atrasadas"] += 1
@@ -274,9 +300,10 @@ def resumo(db: Session, u: SessionUser, competencia: str, escopo: str) -> Resumo
         if por:
             saida.append(ResumoEmpresa(empresa=e.chave, empresaNome=e.nome, porResponsavel=[
                 ResumoResponsavel(responsavel=k, total=v["total"], concluidas=v["concluidas"], andamento=v["andamento"],
-                                  pendentes=v["pendentes"], atrasadas=v["atrasadas"], proximoPrazo=v["proximo"])
+                                  pendentes=v["pendentes"], pendentesTerceiros=v["pendentesTerceiros"],
+                                  atrasadas=v["atrasadas"], proximoPrazo=v["proximo"])
                 for k, v in sorted(por.items())]))
-    return ResumoBalancete(competencia=competencia, escopo="todos" if todos else "meus", prazoGeral=mes.data(mes.dia_geral),
+    return ResumoBalancete(competencia=competencia, escopo=escopo_out, prazoGeral=mes.data(mes.dia_geral),
                            empresas=saida, aviso=aviso)
 
 
@@ -343,3 +370,34 @@ def excluir_regra(db: Session, model, rid: int) -> None:
         raise NaoEncontrado("Regra não encontrada.")
     db.delete(r)
     db.commit()
+
+
+def excluir_regras_da_competencia(db: Session, competencia: str) -> RegrasExclusaoResultado:
+    """Apaga de uma vez todos os prazos e responsáveis (geral ou por conta) cadastrados exatamente nesta
+    competência — não mexe em regras de outros meses nem nas situações já marcadas (`gestao_bal_situacoes`).
+    Serve para desfazer um lote cadastrado errado sem precisar excluir regra por regra."""
+    prazos = db.execute(select(GestaoBalPrazo).where(GestaoBalPrazo.competencia == competencia)).scalars().all()
+    resps = db.execute(select(GestaoBalResponsavel).where(GestaoBalResponsavel.competencia == competencia)).scalars().all()
+    for r in (*prazos, *resps):
+        db.delete(r)
+    db.commit()
+    return RegrasExclusaoResultado(prazosRemovidos=len(prazos), responsaveisRemovidos=len(resps))
+
+
+def ocultar_competencia(db: Session, competencia: str, usuario: str) -> None:
+    """Marca a competência como "não gerada" (Cadastros › Fechamento do balancete): a árvore, o resumo e a
+    Visão Geral passam a mostrá-la vazia, mesmo a árvore do Focco continuando a existir. Não apaga nada — nem
+    regras, nem situações já marcadas — "gerar" de novo (`gerar_competencia`) traz tudo de volta sem perder
+    nenhum trabalho registrado. Idempotente: já oculta não faz nada."""
+    if db.get(GestaoBalCompetenciaOculta, competencia) is None:
+        db.add(GestaoBalCompetenciaOculta(competencia=competencia, alterado_por=usuario))
+        db.commit()
+
+
+def gerar_competencia(db: Session, competencia: str) -> None:
+    """Desfaz `ocultar_competencia`: a árvore do Focco, as regras e as situações já marcadas voltam a aparecer.
+    Idempotente: já gerada (nunca ocultada, ou ocultada e já gerada de novo) não faz nada."""
+    o = db.get(GestaoBalCompetenciaOculta, competencia)
+    if o is not None:
+        db.delete(o)
+        db.commit()

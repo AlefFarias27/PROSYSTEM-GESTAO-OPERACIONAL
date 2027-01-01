@@ -9,7 +9,7 @@ import { REDIRECIONAMENTOS, UTILITARIOS } from './components/layout/utilitarios'
 import {
   GestaoAtividadesPage, GestaoBalancetePage, GestaoCadastrosPage, GestaoCalendarioPage, GestaoCatalogoPage,
   GestaoCertificadosPage, GestaoIntimacoesPage, GestaoOcorrenciasPage, GestaoPerfisPage, GestaoPlanejamentoPage,
-  GestaoProcessosPage, GestaoValidacoesPage, GestaoVinculosPage, GestaoVisaoGeralPage,
+  GestaoProcessosPage, GestaoSetoresPage, GestaoVinculosPage, GestaoVisaoGeralPage,
 } from './modules/gestao';
 import { AcessoPage } from './modules/acesso';
 
@@ -58,9 +58,9 @@ export default function AppRoutes() {
           <Route path="/utilitarios/gestao/calendario" element={<GestaoCalendarioPage />} />
           <Route path="/utilitarios/gestao/catalogo" element={<GestaoCatalogoPage />} />
           <Route path="/utilitarios/gestao/perfis" element={<GestaoPerfisPage />} />
-          <Route path="/utilitarios/gestao/validacoes" element={<GestaoValidacoesPage />} />
           <Route path="/utilitarios/gestao/vinculos" element={<GestaoVinculosPage />} />
           <Route path="/utilitarios/gestao/planejamento" element={<GestaoPlanejamentoPage />} />
+          <Route path="/utilitarios/gestao/setores" element={<GestaoSetoresPage />} />
           {REDIRECIONAMENTOS.map(([antiga, nova]) => <Route key={antiga} path={`/${antiga}`} element={<Navigate to={`/${nova}`} replace />} />)}
           <Route path="/acesso" element={<AcessoPage />} />
           <Route path="/sem-acesso" element={null} />

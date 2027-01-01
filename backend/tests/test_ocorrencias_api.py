@@ -56,7 +56,7 @@ def pessoas(cliente):
 
 def _cadastrar_e_liberar(jessica, empresa: str, competencia: str, codigo: str, *, checklist=None,
                          evidencia_obrigatoria=False, revisao_obrigatoria=False, responsavel="sandy-oc",
-                         revisor="") -> int:
+                         revisor="", checklist_prefeituras=False) -> int:
     """Cadastra 1 atividade mensal (prazo interno dia 1, sem deslocamento — cai na própria competência),
     vincula a um perfil próprio, vincula o perfil à empresa, gera a prévia, aprova e libera. Devolve o id
     da ocorrência criada."""
@@ -66,6 +66,7 @@ def _cadastrar_e_liberar(jessica, empresa: str, competencia: str, codigo: str, *
         "regraLegal": None, "deslocamentoMesLegal": 0, "deslocamentoMesInterno": 0, "calendarioInternoId": None,
         "calendarioLegalId": None, "responsavelPadrao": responsavel, "revisorPadrao": revisor,
         "revisaoObrigatoria": revisao_obrigatoria, "evidenciaObrigatoria": evidencia_obrigatoria,
+        "checklistPrefeituras": checklist_prefeituras,
         "referenciaNormativa": "", "vinculoModuloLegado": "", "vigenciaInicio": "", "vigenciaFim": "", "ativo": True,
         "checklist": checklist or [], "dependencias": [],
     }))
@@ -104,6 +105,64 @@ def test_checklist_obrigatorio_bloqueia_conclusao(pessoas, monkeypatch):
 
     marcado = _dados(pessoas["sandy"].put(f"{OC}/{oid}/checklist/{item_id}", json=None, params={"concluido": True}))
     assert marcado["checklist"][0]["concluido"] is True and marcado["checklist"][0]["concluidoPor"] == "sandy-oc"
+    concluida = _dados(pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "concluida"}))
+    assert concluida["situacao"] == "concluida"
+
+
+def test_checklist_prefeituras_monta_uma_linha_por_prefeitura_ativa(pessoas, monkeypatch):
+    """Modelo `checklistPrefeituras` ignora o template fixo do modelo — o checklist da ocorrência vem das
+    prefeituras ativas do cadastro global, nenhuma delas obrigatória (marcação é informativa, não bloqueia)."""
+    _usar_empresa(monkeypatch, "9100")
+    _dados(pessoas["jessica"].put(f"{B}/prefeituras/0", json={"nome": "Recife", "uf": "PE", "ativa": True}))
+    _dados(pessoas["jessica"].put(f"{B}/prefeituras/0", json={"nome": "Olinda", "uf": "PE", "ativa": True}))
+    _dados(pessoas["jessica"].put(f"{B}/prefeituras/0", json={"nome": "Prefeitura Inativa 9100", "uf": "PE", "ativa": False}))
+
+    oid = _cadastrar_e_liberar(pessoas["jessica"], "9100", "2032-01", "OC-ISS", checklist_prefeituras=True)
+    o = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert {c["texto"] for c in o["checklist"]} == {"Recife (PE)", "Olinda (PE)"}
+    assert all(c["obrigatorio"] is False for c in o["checklist"])
+
+
+def test_prefeituras_por_empresa_filtra_checklist_na_criacao_e_no_gerar(pessoas, monkeypatch):
+    """Seleção de prefeituras por empresa (Utilitários › Perfis de empresa) restringe o checklist de
+    `checklistPrefeituras` só às cidades relevantes para ela, tanto na criação da ocorrência quanto ao
+    "gerar" de novo sobre uma já pendente (substitui); ocorrência com trabalho real (em andamento) nunca
+    é tocada."""
+    _usar_empresa(monkeypatch, "9103")
+    todas = _dados(pessoas["jessica"].put(f"{B}/prefeituras/0", json={"nome": "Recife-9103", "uf": "PE", "ativa": True}))
+    recife_id = next(p["id"] for p in todas if p["nome"] == "Recife-9103")
+    todas = _dados(pessoas["jessica"].put(f"{B}/prefeituras/0", json={"nome": "Olinda-9103", "uf": "PE", "ativa": True}))
+    olinda_id = next(p["id"] for p in todas if p["nome"] == "Olinda-9103")
+
+    r = _dados(pessoas["jessica"].put(f"{B}/empresas/9103/prefeituras",
+                                      json={"prefeituraIds": [recife_id], "competencia": "2032-02"}))
+    assert r["ocorrenciasAtualizadas"] == 0  # ainda não existe nenhuma ocorrência desta empresa
+    assert set(_dados(pessoas["jessica"].get(f"{B}/empresas/9103/prefeituras"))) == {recife_id}
+
+    oid = _cadastrar_e_liberar(pessoas["jessica"], "9103", "2032-02", "OC-ISS-9103", checklist_prefeituras=True)
+    o = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert {c["texto"] for c in o["checklist"]} == {"Recife-9103 (PE)"}  # só a selecionada, não o cadastro inteiro
+
+    r_outra_comp = _dados(pessoas["jessica"].put(f"{B}/empresas/9103/prefeituras",
+                                                 json={"prefeituraIds": [olinda_id], "competencia": "2032-03"}))
+    assert r_outra_comp["ocorrenciasAtualizadas"] == 0  # nenhuma ocorrência pendente em 2032-03
+    o_intocada = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert {c["texto"] for c in o_intocada["checklist"]} == {"Recife-9103 (PE)"}  # 2032-02 nunca foi tocada
+
+    r2 = _dados(pessoas["jessica"].put(f"{B}/empresas/9103/prefeituras",
+                                       json={"prefeituraIds": [olinda_id], "competencia": "2032-02"}))
+    assert r2["ocorrenciasAtualizadas"] == 1
+    o2 = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert {c["texto"] for c in o2["checklist"]} == {"Olinda-9103 (PE)"}  # substituiu, não somou
+
+    _dados(pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "em_andamento", "observacao": ""}))
+    r3 = _dados(pessoas["jessica"].put(f"{B}/empresas/9103/prefeituras",
+                                       json={"prefeituraIds": [recife_id], "competencia": "2032-02"}))
+    assert r3["ocorrenciasAtualizadas"] == 0
+    o3 = _dados(pessoas["sandy"].get(f"{OC}/{oid}"))
+    assert {c["texto"] for c in o3["checklist"]} == {"Olinda-9103 (PE)"}  # trabalho real registrado — nunca mexe
+
+    # Nenhum item obrigatório: concluir não é bloqueado mesmo sem marcar nenhuma prefeitura.
     concluida = _dados(pessoas["sandy"].put(f"{OC}/{oid}/status", json={"situacao": "concluida"}))
     assert concluida["situacao"] == "concluida"
 
@@ -242,3 +301,21 @@ def test_listagem_escopo_todos_e_meus(pessoas, monkeypatch):
     meus_sandy = _dados(pessoas["sandy"].get(OC, params={"escopo": "todos"}))  # ignorado p/ quem não é gestor
     assert any(o["empresa"] == "9087" for o in todos)
     assert all(o["responsavel"] == "sandy-oc" or o["revisor"] == "sandy-oc" for o in meus_sandy)
+
+
+def test_comentarios(pessoas, monkeypatch):
+    _usar_empresa(monkeypatch, "9200")
+    oid = _cadastrar_e_liberar(pessoas["jessica"], "9200", "2031-10", "OC-10")
+    assert pessoas["jonathan"].get(f"{OC}/{oid}/comentarios").status_code == 404  # nem responsável nem revisor
+
+    com = _dados(pessoas["sandy"].post(f"{OC}/{oid}/comentarios", json={"texto": "falta conferir um lançamento"}))
+    assert com["autor"] == "sandy-oc" and com["podeEditar"] and com["podeExcluir"]
+    resp = _dados(pessoas["jessica"].post(f"{OC}/{oid}/comentarios", json={"texto": "já conferi", "respostaA": com["id"]}))
+    assert resp["respostaA"] == com["id"]
+    lista = _dados(pessoas["sandy"].get(f"{OC}/{oid}/comentarios"))
+    assert [c["texto"] for c in lista] == ["falta conferir um lançamento", "já conferi"]
+
+    assert pessoas["jessica"].put(f"{OC}/{oid}/comentarios/{com['id']}", json={"texto": "x"}).status_code == 403  # não é autor
+    assert _dados(pessoas["sandy"].put(f"{OC}/{oid}/comentarios/{com['id']}", json={"texto": "editado"}))["texto"] == "editado"
+    assert pessoas["sandy"].delete(f"{OC}/{oid}/comentarios/{resp['id']}").status_code == 403  # nem autor nem gestor
+    assert pessoas["jessica"].delete(f"{OC}/{oid}/comentarios/{resp['id']}").status_code == 200  # gestor

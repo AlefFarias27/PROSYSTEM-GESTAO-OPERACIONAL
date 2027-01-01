@@ -6,10 +6,12 @@
 import { useEffect, useState } from 'react';
 import { Check, Save, Undo2 } from 'lucide-react';
 import { Modal, useToast } from '../../../components/ui';
+import { usePodeEditar } from '../../../context/AcessoContext';
+import Comentarios from './Comentarios';
 import { useGestao } from '../GestaoContext';
 import { dataBr, quando } from '../core/situacao';
 import {
-  SITUACOES_INTIMACAO, SITUACOES_PROCESSO, type Atividade, type Conclusao, type Intimacao, type Processo,
+  SITUACOES_INTIMACAO, SITUACOES_PROCESSO, type Atividade, type Comentario, type Conclusao, type Intimacao, type Processo,
   type SituacaoIntimacao, type SituacaoProcesso,
 } from '../core/tipos';
 import { gestaoApi, mensagemErro } from '../services/gestaoApi';
@@ -182,6 +184,43 @@ export function AcompanharModal({ alvo, onFechar }: { alvo: Acompanhado; onFecha
         <label htmlFor="go-ac-obs">Observações</label>
         <textarea id="go-ac-obs" className="input" rows={4} maxLength={4000} value={obs} onChange={(e) => setObs(e.target.value)} />
       </div>
+    </Modal>
+  );
+}
+
+export function ComentariosAtividadeModal({ atividade, onFechar }: { atividade: Atividade; onFechar: () => void }) {
+  const podeEditar = usePodeEditar();
+  const [lista, setLista] = useState<Comentario[] | null>(null);
+  const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    let vivo = true;
+    gestaoApi.comentariosAtividade(atividade.id)
+      .then((l) => { if (vivo) setLista(l); })
+      .catch((e) => { if (vivo) setErro(mensagemErro(e)); });
+    return () => { vivo = false; };
+  }, [atividade.id]);
+
+  const criar = async (texto: string, respostaA: number | null) => {
+    const novo = await gestaoApi.criarComentarioAtividade(atividade.id, texto, respostaA);
+    setLista((l) => [...(l ?? []), novo]);
+    return true;
+  };
+  const editar = async (id: number, texto: string) => {
+    const atualizado = await gestaoApi.editarComentarioAtividade(atividade.id, id, texto);
+    setLista((l) => (l ?? []).map((c) => (c.id === id ? atualizado : c)));
+    return true;
+  };
+  const excluir = async (id: number) => {
+    await gestaoApi.excluirComentarioAtividade(atividade.id, id);
+    setLista((l) => (l ?? []).filter((c) => c.id !== id));
+    return true;
+  };
+
+  return (
+    <Modal aberto largo titulo="Comentários" sub={atividade.descricao.slice(0, 140)} onFechar={onFechar}
+      rodape={<button type="button" className="btn" onClick={onFechar}>Fechar</button>}>
+      <Comentarios comentarios={lista} erro={erro} podeComentar={podeEditar} onCriar={criar} onEditar={editar} onExcluir={excluir} />
     </Modal>
   );
 }

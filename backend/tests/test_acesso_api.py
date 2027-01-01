@@ -1,4 +1,7 @@
 """Central de Acesso: cobertura das regras por rota, perfis, usuários e a trava de permissão."""
+import re
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -8,9 +11,28 @@ from app.main import app
 from app.models.acesso import AcessoPerfil
 from app.schemas import SessionUser
 from app.security.session import SESSION_COOKIE, assinar_sessao
-from app.services.acesso_telas import IDS_TELAS, ROTAS
+from app.services.acesso_telas import IDS_TELAS, ROTAS, TELAS
 
 A = "/api/acesso"
+
+# backend/tests/test_acesso_api.py -> backend -> raiz do monorepo (exige montar o repo inteiro no container
+# de teste, não só backend/ — ver comando em CLAUDE.md).
+_UTILITARIOS_TS = Path(__file__).resolve().parents[2] / "frontend/src/components/layout/utilitarios.ts"
+
+
+def _abas_do_frontend() -> dict[str, str]:
+    """rota -> tela de cada aba declarada em UTILITARIOS (utilitarios.ts) — parsing simples (regex por
+    bloco `{ ... }`), não um parser de TypeScript de verdade, mas suficiente pro formato fixo do arquivo."""
+    if not _UTILITARIOS_TS.exists():
+        pytest.skip(f"{_UTILITARIOS_TS} não encontrado — rode o pytest com o monorepo inteiro montado")
+    texto = _UTILITARIOS_TS.read_text(encoding="utf-8")
+    abas = {}
+    for bloco in re.findall(r"\{\s*rota:.*?\},", texto, re.S):
+        rota = re.search(r"rota:\s*'([^']+)'", bloco)
+        tela = re.search(r"tela:\s*'([^']+)'", bloco)
+        if rota and tela:
+            abas[rota.group(1)] = tela.group(1)
+    return abas
 
 
 def _dados(r):
@@ -37,6 +59,27 @@ def test_toda_rota_da_api_tem_regra_e_toda_regra_tem_rota():
         assert nivel in ("ver", "editar"), chave
         if not callable(telas):
             assert set(telas) <= IDS_TELAS, chave
+
+
+def test_toda_aba_do_frontend_tem_tela_cadastrada_no_backend():
+    abas = _abas_do_frontend()
+    assert abas, "não achou nenhuma aba em utilitarios.ts — regex desatualizada pro formato do arquivo?"
+    for rota, tela in abas.items():
+        assert tela in IDS_TELAS, f"aba '{rota}' usa a tela '{tela}', que não existe em acesso_telas.TELAS"
+
+
+def test_toda_tela_de_utilitario_do_backend_tem_aba_no_frontend():
+    """Reproduz o bug do Vínculos: `utilitarios/gestao/vinculos` estava em acesso_telas.TELAS e em ROTAS, mas
+    sem aba correspondente em utilitarios.ts — a rota caía no id do módulo (`telaDaRota()`), que não é uma
+    tela válida, e ficava bloqueada pra todo mundo, inclusive admin. Cobre qualquer tela nova de Utilitários
+    (prefixo "utilitarios/") esquecida no front."""
+    telas_com_aba = set(_abas_do_frontend().values())
+    for tela_id, nome, _grupo in TELAS:
+        if tela_id.startswith("utilitarios/"):
+            assert tela_id in telas_com_aba, (
+                f"tela '{tela_id}' ({nome}) está em acesso_telas.TELAS mas nenhuma aba de utilitarios.ts "
+                "usa esse id — a rota fica bloqueada pra todo mundo (ver telaDaRota() em menu.ts)"
+            )
 
 
 @pytest.fixture(scope="module")

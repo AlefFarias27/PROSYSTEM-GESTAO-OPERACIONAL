@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse
 from app.config import settings
 from app.routers import (
     acesso, auth, gestao, gestao_balancete, gestao_calendario, gestao_catalogo, gestao_indicadores, gestao_listas,
-    gestao_ocorrencias, gestao_planejamento, gestao_validacao, gestao_vinculos,
+    gestao_ocorrencias, gestao_planejamento, gestao_setor, gestao_validacao, gestao_vinculos,
 )
 from app.routers.permissao import exigir_permissao
 from app.security.gate import SessionGuardMiddleware
@@ -79,6 +79,7 @@ app.include_router(gestao_ocorrencias.router, dependencies=_PERMISSAO)  # /api/g
 app.include_router(gestao_validacao.router, dependencies=_PERMISSAO)  # /api/gestao/.../tipos-documento|regras-validacao, /api/gestao/mit/* (motor de comprovação fiscal)
 app.include_router(gestao_vinculos.router, dependencies=_PERMISSAO)  # /api/gestao/vinculos/* (integração com o legado)
 app.include_router(gestao_indicadores.router, dependencies=_PERMISSAO)  # /api/gestao/indicadores (Fase 5)
+app.include_router(gestao_setor.router, dependencies=_PERMISSAO)  # /api/gestao/setores/* (organograma)
 
 
 @app.on_event("startup")

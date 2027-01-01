@@ -5,8 +5,10 @@ Tramita e intimações fiscais por empresa. O lado contábil (fechamento do bala
 Quem vê o quê (Central de Acesso, nada fixo no código):
   - gestor = administrador ou quem pode EDITAR a tela «utilitarios/gestao/cadastros» (os cadastros): vê
     todos os registros, alterna «Todos / Meus» e cadastra;
-  - os demais veem só os registros em que são o responsável — na lista, nos indicadores, na busca e ao abrir
-    um registro (outro registro responde «não encontrado»).
+  - os demais veem os registros em que são o responsável **e os de quem está abaixo deles na hierarquia de
+    Setores** (`gestao_setor_service.subordinados_de`, vigente hoje — ver `meus_e_subordinados`/
+    `visiveis_para`) — na lista, nos indicadores, na busca e ao abrir um registro (outro registro responde
+    «não encontrado»). Escolher «Todos» inclui os subordinados; «Meus», só a própria pessoa.
 Empresas vêm do Focco (matriz + filiais pela raiz do CNPJ, `focco_service`); o responsável é um usuário
 ativo da Central de Acesso.
 
@@ -54,6 +56,34 @@ def eh_gestor(db: Session, u: SessionUser) -> bool:
     return p.admin or p.pode((TELA_CADASTROS,), "editar")
 
 
+def meus_e_subordinados(db: Session, u: SessionUser) -> set[str]:
+    """Eu e quem está abaixo de mim na hierarquia de Setores vigente hoje (vazio de subordinados para quem
+    não tem ninguém embaixo — o conjunto vira só `{eu}`, igual a hoje)."""
+    from app.services import gestao_setor_service as setor_svc
+    eu = login(u)
+    return {eu} | setor_svc.subordinados_de(db, eu)
+
+
+def visiveis_para(db: Session, u: SessionUser, escopo: str) -> set[str] | None:
+    """Quem esta pessoa pode ver nos registros: `None` = todo mundo (gestor com escopo «todos»); senão, o
+    conjunto de logins — ela mesma e, com escopo «todos», quem está abaixo dela na hierarquia (vazio por
+    padrão, como hoje, para quem não tem subordinado)."""
+    if eh_gestor(db, u) and escopo == "todos":
+        return None
+    if escopo == "todos":
+        return meus_e_subordinados(db, u)
+    return {login(u)}
+
+
+def escopo_visivel(db: Session, u: SessionUser, escopo: str) -> tuple[set[str] | None, str]:
+    """`visiveis_para` mais o escopo que REALMENTE foi aplicado, para devolver na resposta: «todos» só quando
+    isso muda alguma coisa (gestor, ou quem pediu «todos» e tem subordinado) — senão «meus», mesmo que a
+    pessoa tenha pedido «todos» (pedido sem efeito pra quem não é gestor nem tem subordinado, como sempre foi)."""
+    visiveis = visiveis_para(db, u, escopo)
+    rotulo = "todos" if visiveis is None or (escopo == "todos" and len(visiveis) > 1) else "meus"
+    return visiveis, rotulo
+
+
 def _iso(dt: datetime | None) -> str | None:
     if dt is None:
         return None
@@ -76,12 +106,15 @@ def empresas_focco() -> list[EmpresaGestao]:
 
 def contexto(db: Session, u: SessionUser) -> Contexto:
     from app.services import gestao_empresas_service as emp_svc
+    from app.services import gestao_setor_service as setor_svc
     aviso = ""
     try:
         empresas_focco()
     except FonteFoccoError as exc:
         aviso = f"Empresas do Focco indisponíveis agora ({exc}). Os registros continuam acessíveis."
-    return Contexto(usuario=login(u), gestor=eh_gestor(db, u), usuarios=usuarios(db), empresas=emp_svc.listar(db), aviso=aviso)
+    return Contexto(usuario=login(u), gestor=eh_gestor(db, u), usuarios=usuarios(db), empresas=emp_svc.listar(db),
+                    aviso=aviso, setores=setor_svc.setores_para_filtro(db),
+                    subordinados=sorted(setor_svc.subordinados_de(db, login(u))))
 
 
 # ---------------------------------------------------------------- saída ----
@@ -135,14 +168,12 @@ def atividade_out(db: Session, a: GestaoAtividade) -> Atividade:
 
 # ---------------------------------------------------------------- registros ----
 def registros(db: Session, u: SessionUser, escopo: str) -> Registros:
-    gestor = eh_gestor(db, u)
-    todos = gestor and escopo == "todos"
-    eu = login(u)
+    visiveis, escopo_out = escopo_visivel(db, u, escopo)
 
     def lista(model, ordem):
         q = select(model)
-        if not todos:
-            q = q.where(model.responsavel == eu)
+        if visiveis is not None:
+            q = q.where(model.responsavel.in_(visiveis))
         return list(db.execute(q.order_by(*ordem)).scalars())
 
     atividades = lista(GestaoAtividade, (GestaoAtividade.proximo_vencimento, GestaoAtividade.id))
@@ -153,7 +184,7 @@ def registros(db: Session, u: SessionUser, escopo: str) -> Registros:
     obrigacoes = [Obrigacao(id=o.id, nome=o.nome, esfera=o.esfera, atividades=usos.get(o.id, 0))
                   for o in db.execute(select(GestaoObrigacao).order_by(GestaoObrigacao.nome)).scalars()]
     return Registros(
-        escopo="todos" if todos else "meus",
+        escopo=escopo_out,
         obrigacoes=obrigacoes,
         certificados=[_cert(c) for c in lista(GestaoCertificado, (GestaoCertificado.validade, GestaoCertificado.id))],
         atividades=[_ativ(a, nomes, conclusoes.get(a.id, [])) for a in atividades],
@@ -163,9 +194,10 @@ def registros(db: Session, u: SessionUser, escopo: str) -> Registros:
 
 
 def _visivel(db: Session, model, rid: int, u: SessionUser):
-    """O registro, se a pessoa pode vê-lo (gestor vê todos; os demais só os seus); senão «não encontrado»."""
+    """O registro, se a pessoa pode vê-lo (gestor vê todos; os demais, se são o responsável ou um
+    subordinado é); senão «não encontrado»."""
     r = db.get(model, rid)
-    if r is None or (r.responsavel != login(u) and not eh_gestor(db, u)):
+    if r is None or (r.responsavel not in meus_e_subordinados(db, u) and not eh_gestor(db, u)):
         raise NaoEncontrado("Registro não encontrado.")
     return r
 

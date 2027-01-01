@@ -38,8 +38,7 @@ def _taxa(numerador: int, denominador: int) -> float | None:
 
 
 def indicadores(db: Session, u: SessionUser, mes_execucao: str, competencia: str, empresa: str, escopo: str) -> Indicadores:
-    gestor = gs.eh_gestor(db, u)
-    eu = gs.login(u)
+    visiveis, escopo_out = gs.escopo_visivel(db, u, escopo)
     q = (select(GestaoOcorrencia)
          .join(GestaoPlanejamentoItem, GestaoOcorrencia.planejamento_item_id == GestaoPlanejamentoItem.id)
          .join(GestaoPlanejamento, GestaoPlanejamentoItem.planejamento_id == GestaoPlanejamento.id)
@@ -48,9 +47,8 @@ def indicadores(db: Session, u: SessionUser, mes_execucao: str, competencia: str
         q = q.where(GestaoOcorrencia.competencia_referencia == competencia)
     if empresa:
         q = q.where(GestaoOcorrencia.empresa == empresa)
-    todos = gestor and escopo == "todos"
-    if not todos:
-        q = q.where((GestaoOcorrencia.responsavel == eu) | (GestaoOcorrencia.revisor == eu))
+    if visiveis is not None:
+        q = q.where((GestaoOcorrencia.responsavel.in_(visiveis)) | (GestaoOcorrencia.revisor.in_(visiveis)))
 
     ocorrencias = db.execute(q).scalars().all()
     hoje = date.today().isoformat()
@@ -96,7 +94,7 @@ def indicadores(db: Session, u: SessionUser, mes_execucao: str, competencia: str
     ]
 
     return Indicadores(
-        mesExecucao=mes_execucao, competencia=competencia, empresa=empresa, escopo="todos" if todos else "meus",
+        mesExecucao=mes_execucao, competencia=competencia, empresa=empresa, escopo=escopo_out,
         totalOcorrencias=total, concluidas=concluidas, concluidasNoPrazo=concluidas_no_prazo, concluidasEmAtraso=concluidas_em_atraso,
         abertasVencidas=abertas_vencidas, abertasNoPrazo=abertas_no_prazo,
         taxaPontualidade=_taxa(concluidas_no_prazo, concluidas), taxaExecucao=_taxa(concluidas, total),

@@ -45,6 +45,48 @@ class GestaoEmpresa(_Auditoria, Base):
     obs: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
+class GestaoEmpresaInscricao(_Auditoria, Base):
+    """Inscrição estadual de uma empresa, uma linha por UF (uma empresa pode ter mais de um estado —
+    ex.: GIA-ST de substituição tributária), com histórico por vigência (mesmo padrão de
+    `GestaoEmpresaPerfil`/`GestaoEmpresaParametrizacaoTributaria`) — uma inscrição cancelada/substituída nunca é
+    editada, só fecha a vigência (`vigencia_fim`) e uma linha nova é criada. `empresa` é a mesma `chave` de
+    `GestaoEmpresa`, sem FK (mesmo padrão do resto do sistema). Usada pelo motor de validação
+    (`cnpj_bate_cadastro`/`inscricao_bate_cadastro` em `gestao_regras_service.py`) para conferir se o documento
+    anexado é da empresa/estado certos na competência."""
+    __tablename__ = "gestao_empresa_inscricoes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    empresa: Mapped[str] = mapped_column(String(20))
+    uf: Mapped[str] = mapped_column(String(2))
+    inscricao: Mapped[str] = mapped_column(String(30))
+    vigencia_inicio: Mapped[str] = mapped_column(String(7), default="", server_default="")
+    vigencia_fim: Mapped[str] = mapped_column(String(7), default="", server_default="")
+
+    __table_args__ = (UniqueConstraint("empresa", "uf", "vigencia_inicio", name="uq_gestao_empresa_inscricoes"),)
+
+
+class GestaoEmpresaEstabelecimento(_Auditoria, Base):
+    """Estabelecimento (CNPJ completo) de uma empresa do grupo — usado quando uma obrigação é entregue por
+    estabelecimento, não pelo grupo todo (ex.: SPED ICMS/IPI, um recibo por filial). `empresa` é a mesma
+    `chave` de `GestaoEmpresa` (o grupo, como hoje agrupado por `focco_service.agrupar_empresas`), `cnpj` é o
+    CNPJ completo (com filial) daquele estabelecimento e `focco_empresa_id` é o código nativo da empresa no
+    Focco (`TEMPRESAS.ID`), quando aplicável — usado por integrações futuras que precisem consultar
+    movimento/saldo daquele estabelecimento específico no Focco."""
+    __tablename__ = "gestao_empresa_estabelecimentos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    empresa: Mapped[str] = mapped_column(String(20))
+    cnpj: Mapped[str] = mapped_column(String(18))
+    uf: Mapped[str] = mapped_column(String(2), default="", server_default="")
+    apelido: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    focco_empresa_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("empresa", "cnpj", name="uq_gestao_empresa_estabelecimentos"),
+        UniqueConstraint("empresa", "apelido", name="uq_gestao_empresa_estabelecimentos_apelido"),
+    )
+
+
 class GestaoValorLista(_Auditoria, Base):
     """Cadastro genérico de valores de combobox (busca + criar na hora): uma linha por `categoria` (ex.:
     "departamento", "referencia_normativa", "orgao") + `valor`. Serve de sugestão para campos que continuam
@@ -176,8 +218,9 @@ class GestaoBalResponsavel(_Auditoria, Base):
 
 class GestaoBalSituacao(_Auditoria, Base):
     """Situação de uma conta analítica no fechamento do mês: ok | andamento | na | pendente_terceiros (sem linha
-    = pendente). `alterado_por` / `alterado_em` = quem marcou e quando; para `pendente_terceiros`, `obs` guarda o
-    motivo da pendência e `pendencia_resolvida_em` é gravado quando a conta sai dessa situação para outra."""
+    = pendente). `alterado_por` / `alterado_em` = quem marcou e quando; `pendencia_resolvida_em` é gravado quando
+    a conta sai de `pendente_terceiros` para outra situação. O motivo/observação não fica aqui — vai em
+    `GestaoBalComentario` (comentários da conta no mês, independentes da situação marcada)."""
     __tablename__ = "gestao_bal_situacoes"
     __table_args__ = (UniqueConstraint("empresa", "competencia", "conta", name="uq_gestao_bal_situacoes"),)
 
@@ -186,8 +229,38 @@ class GestaoBalSituacao(_Auditoria, Base):
     competencia: Mapped[str] = mapped_column(String(7))
     conta: Mapped[str] = mapped_column(String(20))
     situacao: Mapped[str] = mapped_column(String(20))
-    obs: Mapped[str] = mapped_column(Text, default="", server_default="")
     pendencia_resolvida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GestaoComentario(Base):
+    """Comentário num registro de qualquer módulo da Gestão Operacional — histórico livre, não preso a
+    nenhuma situação (ex.: conta do balancete em qualquer situação, não só `pendente_terceiros`). `modulo` diz
+    a que domínio pertence («balancete» | «atividade» | «ocorrencia»); `chave` identifica o registro dentro do
+    módulo — no balancete, "empresa|competencia|conta"; em atividade/ocorrência, o id. Editável e excluível só
+    por quem escreveu (excluir também pelo gestor). `resposta_a` aponta para outro comentário do mesmo
+    módulo+chave quando é uma resposta — a lista sempre aparece em ordem cronológica (nunca aninhada), com um
+    rótulo "em resposta a fulano" no front quando houver. Ver `gestao_comentarios_service.py`."""
+    __tablename__ = "gestao_comentarios"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    modulo: Mapped[str] = mapped_column(String(20), index=True)
+    chave: Mapped[str] = mapped_column(String(80), index=True)
+    autor: Mapped[str] = mapped_column(String(255))
+    texto: Mapped[str] = mapped_column(Text)
+    resposta_a: Mapped[int | None] = mapped_column(ForeignKey("gestao_comentarios.id", ondelete="SET NULL"), nullable=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    editado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GestaoBalCompetenciaOculta(_Auditoria, Base):
+    """Competência marcada como "não gerada" no fechamento do balancete (Utilitários › Cadastros › Fechamento
+    do balancete): enquanto oculta, a árvore, o resumo e a Visão Geral mostram a competência como vazia/não
+    gerada, mesmo a árvore do Focco continuando a existir — nunca apaga `gestao_bal_situacoes` (situações já
+    marcadas só ficam invisíveis, reaparecem ao gerar de novo). Presença da linha = oculta; ausência = gerada
+    (estado padrão, sempre que a competência nunca foi apagada)."""
+    __tablename__ = "gestao_bal_competencias_ocultas"
+
+    competencia: Mapped[str] = mapped_column(String(7), primary_key=True)
 
 
 # ---------------------------------------------------------------- calendário de dias não úteis ----

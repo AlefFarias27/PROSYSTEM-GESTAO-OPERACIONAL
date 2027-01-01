@@ -3,7 +3,7 @@
  * Empresa/situação/responsável são de múltipla escolha (lista vazia = sem restrição, mostra tudo); prazo continua
  * de escolha única porque as opções são faixas que se sobrepõem (7 dias já inclui os vencidos), não categorias.
  */
-import { prazoPassa, type FiltroPrazo } from './situacao';
+import { PRAZOS, prazoPassa, type FiltroPrazo } from './situacao';
 
 export interface FiltrosEstado {
   busca: string;
@@ -19,11 +19,20 @@ export const filtroAtivo = (f: FiltrosEstado): boolean => (
   !!f.busca.trim() || !!f.empresas.length || !!f.situacoes.length || !!f.prazo || !!f.responsaveis.length
 );
 
-/** Lê empresa/responsável de `?empresa=&responsavel=` (vindos de um link da Visão geral) para abrir a tela já filtrada. */
+/** Lê `?empresa=&situacao=&prazo=&responsavel=` (vindos de um link da Visão geral) para abrir a tela já
+ * filtrada; empresa e situação aceitam vários valores separados por vírgula. */
 export function filtrosDaUrl(params: URLSearchParams): FiltrosEstado {
   const empresa = params.get('empresa');
+  const situacao = params.get('situacao');
+  const prazo = params.get('prazo') as FiltroPrazo | null;
   const responsavel = params.get('responsavel');
-  return { ...FILTROS_VAZIOS, empresas: empresa ? [empresa] : [], responsaveis: responsavel ? [responsavel] : [] };
+  return {
+    ...FILTROS_VAZIOS,
+    empresas: empresa ? empresa.split(',') : [],
+    situacoes: situacao ? situacao.split(',') : [],
+    prazo: prazo && PRAZOS.some(([v]) => v === prazo) ? prazo : '',
+    responsaveis: responsavel ? [responsavel] : [],
+  };
 }
 
 export interface Acesso<T> {

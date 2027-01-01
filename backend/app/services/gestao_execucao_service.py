@@ -1,14 +1,19 @@
 """Planejamento de Atividades › Execução de ocorrências (Fase 4).
 
-Status (seção 12 da especificação): pendente, em_andamento, aguardando_cliente, aguardando_setor, em_revisao,
-devolvida, concluida, nao_aplicavel, cancelada. **Atraso não é status** — é condição calculada em toda leitura
-(`prazo_interno_efetivo < hoje` e situação ainda aberta), nunca gravada.
+Status (seção 12 da especificação, + `pendente_liberacao` da Fase 6): pendente, em_andamento,
+aguardando_setor, pendente_liberacao, concluida, nao_aplicavel, cancelada. **Atraso não é status** — é
+condição calculada em toda leitura (`prazo_interno_efetivo < hoje` e
+situação ainda aberta), nunca gravada.
 
-Conclusão é bloqueada por três guardas independentes, na ordem em que fazem sentido para quem está executando:
-dependência obrigatória não concluída → checklist obrigatório pendente → evidência obrigatória ausente → revisão
-obrigatória sem aceite. Dependências entre ocorrências (não entre modelos) são configuração do gestor; marcar
-checklist/evidência e mudar status é do responsável (ou do gestor); aceitar/recusar revisão é do revisor
-designado (ou do gestor).
+Conclusão é bloqueada por guardas independentes, na ordem em que fazem sentido para quem está executando:
+dependência obrigatória não concluída → checklist obrigatório pendente → evidência obrigatória ausente →
+revisão obrigatória sem aceite → validação automática nunca rodada. A ÚLTIMA guarda — última validação
+*reprovada* e ainda não liberada — não bloqueia: tentar concluir manda a ocorrência para `pendente_liberacao`
+em vez de `concluida` (ver `_requer_liberacao_gestor`/`transicionar_status`). Dali, o gestor decide em
+`gestao_validacao_service.liberar_excecao` (aprova: conclui de verdade, com `concluidaComRessalva=True` daí
+pra frente) ou `.recusar_liberacao` (nega: volta para `pendente`). Dependências entre ocorrências (não entre
+modelos) são configuração do gestor; marcar checklist/evidência e mudar status é do responsável (ou do
+gestor); aceitar/recusar revisão é do revisor designado (ou do gestor).
 
 **Ocorrência vinculada ao legado (Fase 3) não pode ser concluída por aqui** — a conclusão de verdade acontece
 na tela legada (balancete/atividade fiscal/processo/intimação), que sincroniza esta ocorrência via o hook de
@@ -53,11 +58,12 @@ def _obter(db: Session, oid: int) -> GestaoOcorrencia:
 
 
 def _visivel(db: Session, u: SessionUser, oid: int) -> GestaoOcorrencia:
-    """Gestor vê qualquer ocorrência; os demais só a sua (responsável ou revisor) — senão «não encontrada»,
-    mesmo padrão do resto do módulo (nunca 403 por existência, só por ação)."""
+    """Gestor vê qualquer ocorrência; os demais, a sua (responsável ou revisor) e as de quem está abaixo
+    deles na hierarquia de Setores — senão «não encontrada», mesmo padrão do resto do módulo (nunca 403 por
+    existência, só por ação)."""
     o = _obter(db, oid)
-    eu = gs.login(u)
-    if not gs.eh_gestor(db, u) and o.responsavel != eu and o.revisor != eu:
+    meus = gs.meus_e_subordinados(db, u)
+    if not gs.eh_gestor(db, u) and o.responsavel not in meus and o.revisor not in meus:
         raise NaoEncontrado("Ocorrência não encontrada.")
     return o
 
@@ -98,25 +104,43 @@ def _vinculo_legado(db: Session, ocorrencia_id: int) -> str:
     return v.modulo_legado if v else ""
 
 
+def _usa_resultado_periodo(db: Session, modelo_id: int) -> bool:
+    return db.execute(
+        select(GestaoRegraValidacao).where(
+            GestaoRegraValidacao.modelo_id == modelo_id, GestaoRegraValidacao.operacao == "resultado_periodo_coerente",
+            GestaoRegraValidacao.ativo.is_(True),
+        )
+    ).scalars().first() is not None
+
+
+def _concluida_com_ressalva(db: Session, o: GestaoOcorrencia) -> bool:
+    if o.situacao != "concluida":
+        return False
+    ultima = _ultima_execucao_validacao(db, o.id)
+    return ultima is not None and ultima.resultado_geral == "reprovado" and bool(ultima.liberado_por)
+
+
 def _ocorrencia_out(db: Session, o: GestaoOcorrencia) -> Ocorrencia:
     m = db.get(GestaoAtivModelo, o.modelo_id)
     return Ocorrencia(
         id=o.id, modeloId=o.modelo_id, modeloNome=m.nome if m else "", empresa=o.empresa, empresaNome=o.empresa_nome,
-        competenciaReferencia=o.competencia_referencia, prazoLegalEfetivo=o.prazo_legal_efetivo, prazoInternoEfetivo=o.prazo_interno_efetivo,
+        competenciaReferencia=o.competencia_referencia, estabelecimentoApelido=o.estabelecimento_apelido,
+        prazoLegalEfetivo=o.prazo_legal_efetivo, prazoInternoEfetivo=o.prazo_interno_efetivo,
         responsavel=o.responsavel, revisor=o.revisor, situacao=o.situacao, revisaoStatus=o.revisao_status,
         revisaoObrigatoria=m.revisao_obrigatoria if m else False, evidenciaObrigatoria=m.evidencia_obrigatoria if m else False,
-        atrasada=_atrasada(o), concluidaEm=_iso(o.concluida_em), concluidaPor=o.concluida_por, observacao=o.observacao,
+        usaResultadoPeriodo=_usa_resultado_periodo(db, o.modelo_id),
+        atrasada=_atrasada(o), concluidaEm=_iso(o.concluida_em), concluidaPor=o.concluida_por,
+        concluidaComRessalva=_concluida_com_ressalva(db, o), observacao=o.observacao,
         checklist=_checklist_out(db, o.id), evidencias=_evidencias_out(db, o.id), dependencias=_dependencias_out(db, o.id),
         alteradoEm=_iso(o.alterado_em), alteradoPor=o.alterado_por, vinculoModuloLegado=_vinculo_legado(db, o.id),
     )
 
 
 def listar_ocorrencias(db: Session, u: SessionUser, escopo: str) -> list[Ocorrencia]:
-    gestor = gs.eh_gestor(db, u)
-    eu = gs.login(u)
+    visiveis = gs.visiveis_para(db, u, escopo)
     q = select(GestaoOcorrencia)
-    if not (gestor and escopo == "todos"):
-        q = q.where((GestaoOcorrencia.responsavel == eu) | (GestaoOcorrencia.revisor == eu))
+    if visiveis is not None:
+        q = q.where((GestaoOcorrencia.responsavel.in_(visiveis)) | (GestaoOcorrencia.revisor.in_(visiveis)))
     ocorrencias = db.execute(q.order_by(GestaoOcorrencia.prazo_interno_efetivo)).scalars().all()
     return [_ocorrencia_out(db, o) for o in ocorrencias]
 
@@ -126,7 +150,29 @@ def obter_ocorrencia(db: Session, u: SessionUser, oid: int) -> Ocorrencia:
 
 
 def _pode_executar(db: Session, u: SessionUser, o: GestaoOcorrencia) -> bool:
-    return gs.eh_gestor(db, u) or o.responsavel == gs.login(u)
+    return gs.eh_gestor(db, u) or o.responsavel in gs.meus_e_subordinados(db, u)
+
+
+def _ultima_execucao_validacao(db: Session, oid: int) -> GestaoValidacaoExecucao | None:
+    return db.execute(
+        select(GestaoValidacaoExecucao)
+        .join(GestaoEvidencia, GestaoEvidencia.id == GestaoValidacaoExecucao.evidencia_id)
+        .where(GestaoEvidencia.ocorrencia_id == oid)
+        .order_by(GestaoValidacaoExecucao.executado_em.desc())
+    ).scalars().first()
+
+
+def _requer_liberacao_gestor(db: Session, o: GestaoOcorrencia, m: GestaoAtivModelo | None) -> bool:
+    """True quando a última validação reprovou e o gestor ainda não liberou a exceção — nesse caso,
+    tentar concluir não bloqueia (ver `transicionar_status`): desvia para `pendente_liberacao`."""
+    if m is None:
+        return False
+    tem_regras = db.execute(select(GestaoRegraValidacao).where(
+        GestaoRegraValidacao.modelo_id == m.id, GestaoRegraValidacao.ativo.is_(True))).scalars().first() is not None
+    if not tem_regras:
+        return False
+    ultima = _ultima_execucao_validacao(db, o.id)
+    return ultima is not None and ultima.resultado_geral == "reprovado" and not ultima.liberado_por
 
 
 def _bloqueios_para_concluir(db: Session, o: GestaoOcorrencia, m: GestaoAtivModelo | None) -> list[str]:
@@ -151,17 +197,8 @@ def _bloqueios_para_concluir(db: Session, o: GestaoOcorrencia, m: GestaoAtivMode
     if m is not None:
         tem_regras = db.execute(select(GestaoRegraValidacao).where(
             GestaoRegraValidacao.modelo_id == m.id, GestaoRegraValidacao.ativo.is_(True))).scalars().first() is not None
-        if tem_regras:
-            ultima = db.execute(
-                select(GestaoValidacaoExecucao)
-                .join(GestaoEvidencia, GestaoEvidencia.id == GestaoValidacaoExecucao.evidencia_id)
-                .where(GestaoEvidencia.ocorrencia_id == o.id)
-                .order_by(GestaoValidacaoExecucao.executado_em.desc())
-            ).scalars().first()
-            if ultima is None:
-                bloqueios.append("Esta atividade exige validação automática — rode a validação antes de concluir.")
-            elif ultima.resultado_geral == "reprovado" and not ultima.liberado_por:
-                bloqueios.append("A última validação foi reprovada — peça ao gestor para liberar a exceção.")
+        if tem_regras and _ultima_execucao_validacao(db, o.id) is None:
+            bloqueios.append("Esta atividade exige validação automática — rode a validação antes de concluir.")
     return bloqueios
 
 
@@ -172,11 +209,21 @@ def transicionar_status(db: Session, u: SessionUser, oid: int, nova_situacao: st
     if _vinculo_legado(db, oid):
         raise RegraGestao("Esta ocorrência é vinculada ao legado — a conclusão é feita na tela original "
                           "(balancete/atividade fiscal/processo/intimação) e reflete aqui automaticamente.")
+    if nova_situacao == "pendente_liberacao":
+        raise RegraGestao("«Pendente de liberação» só é atingida automaticamente, tentando concluir com a "
+                          "última validação reprovada — não é uma transição manual.")
     m = db.get(GestaoAtivModelo, o.modelo_id)
     if nova_situacao == "concluida":
         bloqueios = _bloqueios_para_concluir(db, o, m)
         if bloqueios:
             raise RegraGestao("Pendências impedem a conclusão — " + " | ".join(bloqueios))
+        if _requer_liberacao_gestor(db, o, m):
+            # Fica pendente de liberação em vez de concluir — quem pediu a conclusão já fica registrado,
+            # pra o gestor aprovar (libera a exceção e conclui de verdade) ou recusar (volta a "pendente").
+            o.situacao, o.concluida_por = "pendente_liberacao", gs.login(u)
+            o.observacao, o.alterado_por = observacao or o.observacao, gs.login(u)
+            db.commit()
+            return _ocorrencia_out(db, o)
         o.concluida_em, o.concluida_por = datetime.now(timezone.utc), gs.login(u)
     elif o.situacao == "concluida":
         o.concluida_em, o.concluida_por = None, ""  # reabertura: deixa de estar concluída
@@ -312,6 +359,22 @@ def obter_anexo(db: Session, u: SessionUser, oid: int, eid: int, aid: int) -> Ge
     return a
 
 
+def excluir_anexo(db: Session, u: SessionUser, oid: int, eid: int, aid: int) -> Ocorrencia:
+    """Remove um anexo enviado por engano (ex.: arquivo do mês errado) — mesma permissão de quem anexa.
+    Não mexe no histórico de validações já executadas (fica como registro da tentativa)."""
+    o = _visivel(db, u, oid)
+    if not _pode_executar(db, u, o):
+        raise SemPermissao("Só o responsável pela ocorrência ou o gestor exclui anexo.")
+    _obter_evidencia(db, oid, eid)
+    a = db.get(GestaoAnexo, aid)
+    if a is None or a.evidencia_id != eid:
+        raise NaoEncontrado("Anexo não encontrado.")
+    armazenamento.apagar(a.caminho)
+    db.delete(a)
+    db.commit()
+    return _ocorrencia_out(db, o)
+
+
 # ---------------------------------------------------------------- reaproveitado por gestao_validacao_service ----
 def ocorrencia_visivel(db: Session, u: SessionUser, oid: int) -> GestaoOcorrencia:
     return _visivel(db, u, oid)
@@ -328,7 +391,7 @@ def evidencia_da_ocorrencia(db: Session, oid: int, eid: int) -> GestaoEvidencia:
 def revisar(db: Session, u: SessionUser, oid: int, aceita: bool, observacao: str) -> Ocorrencia:
     o = _visivel(db, u, oid)
     eu = gs.login(u)
-    if not (gs.eh_gestor(db, u) or o.revisor == eu):
+    if not (gs.eh_gestor(db, u) or o.revisor in gs.meus_e_subordinados(db, u)):
         raise SemPermissao("Só o revisor designado ou o gestor revisa esta ocorrência.")
     if not o.revisor:
         raise RegraGestao("Esta ocorrência não tem revisor designado.")

@@ -5,14 +5,18 @@
  * obrigatória — a tela só mostra o motivo que a API devolve quando a tentativa falha.
  */
 import { useEffect, useState } from 'react';
-import { Link2, Plus, Search, Upload } from 'lucide-react';
+import { Link2, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { Modal, MultiSelect, useToast } from '../../../components/ui';
 import { usePodeEditar } from '../../../context/AcessoContext';
 import { useGestao } from '../GestaoContext';
+import Comentarios from '../components/Comentarios';
 import StatusOcorrenciaTag from '../components/StatusOcorrenciaTag';
+import type { Comentario } from '../core/tipos';
+import { dataBr } from '../core/situacao';
 import {
-  ROTULO_MODULO_LEGADO, ROTULO_SITUACAO_OCORRENCIA, SITUACOES_OCORRENCIA, type ModuloLegado, type Ocorrencia,
-  type SituacaoOcorrencia,
+  ROTULO_MODULO_LEGADO, ROTULO_SITUACAO_OCORRENCIA, SITUACOES_OCORRENCIA, SITUACOES_OCORRENCIA_SELECIONAVEIS,
+  type Anexo, type ModuloLegado, type Ocorrencia, type SituacaoOcorrencia,
 } from '../core/tiposPlanejamento';
 import {
   ORDEM_STATUS, ROTULO_RESULTADO_GERAL, ROTULO_STATUS_ITEM, TOM_RESULTADO_GERAL, TOM_STATUS_ITEM,
@@ -23,14 +27,18 @@ import { validacaoApi } from '../services/validacaoApi';
 
 export default function OcorrenciasPage() {
   const { contexto, escopo, nomeEmpresa, nomeUsuario } = useGestao();
+  const [params] = useSearchParams();
   const [lista, setLista] = useState<Ocorrencia[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [aberta, setAberta] = useState<Ocorrencia | null>(null);
-  const [empresas, setEmpresas] = useState<string[]>([]);
-  const [competenciaDe, setCompetenciaDe] = useState('');
-  const [competenciaAte, setCompetenciaAte] = useState('');
-  const [situacoesSel, setSituacoesSel] = useState<SituacaoOcorrencia[]>([...SITUACOES_OCORRENCIA]);
-  const [somenteAtrasadas, setSomenteAtrasadas] = useState(false);
+  const [empresas, setEmpresas] = useState<string[]>(() => { const e = params.get('empresa'); return e ? e.split(',') : []; });
+  const [competenciaDe, setCompetenciaDe] = useState(() => params.get('competencia') || '');
+  const [competenciaAte, setCompetenciaAte] = useState(() => params.get('competencia') || '');
+  const [situacoesSel, setSituacoesSel] = useState<SituacaoOcorrencia[]>(() => {
+    const s = params.get('situacao');
+    return s ? s.split(',') as SituacaoOcorrencia[] : [...SITUACOES_OCORRENCIA];
+  });
+  const [somenteAtrasadas, setSomenteAtrasadas] = useState(() => params.get('atraso') === '1');
   const [busca, setBusca] = useState('');
 
   const carregar = () => {
@@ -97,11 +105,14 @@ export default function OcorrenciasPage() {
               {filtradas.map((o) => (
                 <tr key={o.id}>
                   <td className="go-emp">{nomeEmpresa(o.empresa, o.empresaNome)}</td>
-                  <td className="go-titulo">{o.modeloNome}{o.vinculoModuloLegado && <span className="hint"> · vinculada ao legado</span>}</td>
+                  <td className="go-titulo">
+                    {o.modeloNome}{o.estabelecimentoApelido && ` · ${o.estabelecimentoApelido}`}
+                    {o.vinculoModuloLegado && <span className="hint"> · vinculada ao legado</span>}
+                  </td>
                   <td>{o.competenciaReferencia}</td>
-                  <td>{o.prazoInternoEfetivo}</td>
+                  <td>{dataBr(o.prazoInternoEfetivo)}</td>
                   <td>{o.responsavel ? nomeUsuario(o.responsavel) : <span className="hint">sem responsável</span>}</td>
-                  <td><StatusOcorrenciaTag s={o.situacao} atrasada={o.atrasada} /></td>
+                  <td><StatusOcorrenciaTag s={o.situacao} atrasada={o.atrasada} comRessalva={o.concluidaComRessalva} /></td>
                   <td className="go-acoes">
                     <button type="button" className="btn small ghost" onClick={() => setAberta(o)}>Abrir</button>
                   </td>
@@ -124,6 +135,7 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
   const podeEditar = usePodeEditar();
   const { toast } = useToast();
   const [o, setO] = useState<Ocorrencia | null>(null);
+  const [tiposDocumento, setTiposDocumento] = useState<TipoDocumento[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [novaSituacao, setNovaSituacao] = useState<SituacaoOcorrencia>('pendente');
   const [observacao, setObservacao] = useState('');
@@ -131,12 +143,39 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
   const [evReferencia, setEvReferencia] = useState('');
   const [predecessoraId, setPredecessoraId] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const [comentarios, setComentarios] = useState<Comentario[] | null>(null);
+  const [erroComentarios, setErroComentarios] = useState('');
 
   const carregar = () => {
     ocorrenciasApi.obter(id).then((r) => { setO(r); setNovaSituacao(r.situacao); setObservacao(r.observacao); setErro(null); })
       .catch((e) => setErro(mensagemErro(e)));
   };
   useEffect(() => { carregar(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let vivo = true;
+    ocorrenciasApi.comentarios(id).then((l) => { if (vivo) setComentarios(l); }).catch((e) => { if (vivo) setErroComentarios(mensagemErro(e)); });
+    return () => { vivo = false; };
+  }, [id]);
+
+  const criarComentario = async (texto: string, respostaA: number | null) => {
+    const novo = await ocorrenciasApi.criarComentario(id, texto, respostaA);
+    setComentarios((l) => [...(l ?? []), novo]);
+    return true;
+  };
+  const editarComentario = async (cid: number, texto: string) => {
+    const atualizado = await ocorrenciasApi.editarComentario(id, cid, texto);
+    setComentarios((l) => (l ?? []).map((c) => (c.id === cid ? atualizado : c)));
+    return true;
+  };
+  const excluirComentario = async (cid: number) => {
+    await ocorrenciasApi.excluirComentario(id, cid);
+    setComentarios((l) => (l ?? []).filter((c) => c.id !== cid));
+    return true;
+  };
+  useEffect(() => {
+    if (!o) return;
+    validacaoApi.tiposDocumento(o.modeloId).then(setTiposDocumento).catch(() => setTiposDocumento([]));
+  }, [o?.modeloId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const eu = contexto?.usuario ?? '';
   const souResponsavel = !!o && (contexto?.gestor || o.responsavel === eu);
@@ -183,6 +222,16 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
     }
   };
 
+  const excluirAnexo = async (evidenciaId: number, anexoId: number) => {
+    if (!window.confirm('Excluir este anexo?')) return;
+    try {
+      await ocorrenciasApi.excluirAnexo(id, evidenciaId, anexoId);
+      carregar(); onMudou(); toast('Anexo excluído.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
   const revisar = async (aceita: boolean) => {
     try {
       await ocorrenciasApi.revisar(id, { aceita, observacao: '' });
@@ -213,12 +262,12 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
   }
 
   return (
-    <Modal aberto largo titulo={`${o.modeloNome} · ${o.empresaNome || o.empresa}`} onFechar={onFechar}
-      sub={`Competência ${o.competenciaReferencia} · prazo interno ${o.prazoInternoEfetivo}${o.prazoLegalEfetivo ? ` · prazo legal ${o.prazoLegalEfetivo}` : ''}`}
+    <Modal aberto largo titulo={`${o.modeloNome}${o.estabelecimentoApelido ? ` · ${o.estabelecimentoApelido}` : ''} · ${o.empresaNome || o.empresa}`} onFechar={onFechar}
+      sub={`Competência ${o.competenciaReferencia} · prazo interno ${dataBr(o.prazoInternoEfetivo)}${o.prazoLegalEfetivo ? ` · prazo legal ${dataBr(o.prazoLegalEfetivo)}` : ''}`}
       rodape={<button type="button" className="btn" onClick={onFechar}>Fechar</button>}>
       <div className="stack">
         <div className="row spread">
-          <StatusOcorrenciaTag s={o.situacao} atrasada={o.atrasada} />
+          <StatusOcorrenciaTag s={o.situacao} atrasada={o.atrasada} comRessalva={o.concluidaComRessalva} />
           <span className="hint">Responsável: {o.responsavel || '—'} {o.revisor && `· Revisor: ${o.revisor}`}</span>
         </div>
 
@@ -233,7 +282,7 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
           <div className="field"><label htmlFor="oc-situacao">Nova situação</label>
             <select id="oc-situacao" className="select" value={novaSituacao} disabled={!souResponsavel || !!o.vinculoModuloLegado}
               onChange={(e) => setNovaSituacao(e.target.value as SituacaoOcorrencia)}>
-              {SITUACOES_OCORRENCIA.map((s) => <option key={s} value={s}>{ROTULO_SITUACAO_OCORRENCIA[s]}</option>)}
+              {SITUACOES_OCORRENCIA_SELECIONAVEIS.map((s) => <option key={s} value={s}>{ROTULO_SITUACAO_OCORRENCIA[s]}</option>)}
             </select></div>
           <div className="field go-largo"><label htmlFor="oc-obs">Observação</label>
             <input id="oc-obs" className="input" value={observacao} disabled={!souResponsavel || !!o.vinculoModuloLegado} onChange={(e) => setObservacao(e.target.value)} /></div>
@@ -264,6 +313,7 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
           </div>
         )}
 
+        {(!tiposDocumento || !tiposDocumento.length) && (
         <div className="section-gap">
           <div className="hint">Evidências {o.evidenciaObrigatoria && '(obrigatória para concluir)'}</div>
           <div className="stack">
@@ -280,6 +330,12 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
                       {a.nomeOriginal}
                     </a>
                     {a.tipoDocumentoCodigo && <span> · {a.tipoDocumentoCodigo}</span>} · v{a.versao} · {a.enviadoPor}
+                    {souResponsavel && (
+                      <button type="button" className="btn icon ghost small" aria-label="Excluir anexo"
+                        onClick={() => { void excluirAnexo(e.id, a.id); }}>
+                        <Trash2 size={13} strokeWidth={1.75} aria-hidden />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -295,8 +351,10 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
             </div>
           )}
         </div>
+        )}
 
-        <BlocoValidacao o={o} souResponsavel={souResponsavel} eGestor={!!contexto?.gestor} onMudou={() => { carregar(); onMudou(); }} />
+        <BlocoValidacao o={o} tipos={tiposDocumento} souResponsavel={souResponsavel} eGestor={!!contexto?.gestor}
+          onMudou={() => { carregar(); onMudou(); }} onExcluirAnexo={excluirAnexo} />
 
         {o.revisaoObrigatoria && (
           <div className="section-gap">
@@ -321,6 +379,12 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
             {o.dependencias.length > 0 && <div className="hint section-gap">Depende de: #{o.dependencias.join(', #')}</div>}
           </div>
         )}
+
+        <div className="section-gap">
+          <div className="hint">Comentários</div>
+          <Comentarios comentarios={comentarios} erro={erroComentarios} podeComentar={podeEditar}
+            onCriar={criarComentario} onEditar={editarComentario} onExcluir={excluirComentario} />
+        </div>
       </div>
     </Modal>
   );
@@ -329,24 +393,24 @@ function DetalheOcorrencia({ id, onFechar, onMudou }: { id: number; onFechar: ()
 /** Documentos e validação automática (Fase 6 — motor de comprovação fiscal, MIT é a primeira configuração):
  * só aparece quando a atividade tem tipos de documento cadastrados. Usa a primeira evidência da ocorrência
  * como "contêiner" dos anexos — criada automaticamente no primeiro envio, se ainda não existir nenhuma. */
-function BlocoValidacao({ o, souResponsavel, eGestor, onMudou }: {
-  o: Ocorrencia; souResponsavel: boolean; eGestor: boolean; onMudou: () => void;
+function BlocoValidacao({ o, tipos, souResponsavel, eGestor, onMudou, onExcluirAnexo }: {
+  o: Ocorrencia; tipos: TipoDocumento[] | null; souResponsavel: boolean; eGestor: boolean; onMudou: () => void;
+  onExcluirAnexo: (evidenciaId: number, anexoId: number) => Promise<void>;
 }) {
   const { toast } = useToast();
-  const [tipos, setTipos] = useState<TipoDocumento[] | null>(null);
   const [execucoes, setExecucoes] = useState<ValidacaoExecucao[]>([]);
   const [enviando, setEnviando] = useState<string | null>(null);
   const [validando, setValidando] = useState(false);
   const [motivo, setMotivo] = useState('');
-
-  useEffect(() => { validacaoApi.tiposDocumento(o.modeloId).then(setTipos).catch(() => setTipos([])); }, [o.modeloId]);
+  const [resultadoIrpj, setResultadoIrpj] = useState('');
+  const [resultadoCsll, setResultadoCsll] = useState('');
 
   const evidenciaAlvo = o.evidencias[0] ?? null;
-  useEffect(() => {
+  const carregarExecucoes = () => {
     const chamada = evidenciaAlvo ? ocorrenciasApi.listarValidacoes(o.id, evidenciaAlvo.id) : Promise.resolve([]);
     chamada.then(setExecucoes).catch(() => setExecucoes([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [o.id, evidenciaAlvo?.id, evidenciaAlvo?.anexos.length]);
+  };
+  useEffect(carregarExecucoes, [o.id, evidenciaAlvo?.id, evidenciaAlvo?.anexos.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!tipos || !tipos.length) return null;
 
@@ -371,8 +435,9 @@ function BlocoValidacao({ o, souResponsavel, eGestor, onMudou }: {
     if (!evidenciaAlvo) return;
     setValidando(true);
     try {
-      await ocorrenciasApi.validar(o.id, evidenciaAlvo.id, motivo);
+      await ocorrenciasApi.validar(o.id, evidenciaAlvo.id, motivo, resultadoIrpj, resultadoCsll);
       setMotivo('');
+      carregarExecucoes();
       onMudou();
       toast('Validação concluída.', 'ok');
     } catch (e) {
@@ -386,8 +451,21 @@ function BlocoValidacao({ o, souResponsavel, eGestor, onMudou }: {
     if (!evidenciaAlvo) return;
     try {
       await ocorrenciasApi.liberarValidacao(o.id, evidenciaAlvo.id, vid, { motivo: motivoLiberacao });
+      carregarExecucoes();
       onMudou();
-      toast('Exceção liberada.', 'ok');
+      toast('Exceção liberada — ocorrência concluída com ressalvas.', 'ok');
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    }
+  };
+
+  const recusar = async (vid: number, motivoRecusa: string) => {
+    if (!evidenciaAlvo) return;
+    try {
+      await ocorrenciasApi.recusarValidacao(o.id, evidenciaAlvo.id, vid, { motivo: motivoRecusa });
+      carregarExecucoes();
+      onMudou();
+      toast('Liberação recusada — ocorrência voltou para pendente.', 'ok');
     } catch (e) {
       toast(mensagemErro(e), 'err');
     }
@@ -406,6 +484,12 @@ function BlocoValidacao({ o, souResponsavel, eGestor, onMudou }: {
               {ultimo
                 ? <a href={ocorrenciasApi.urlAnexo(o.id, evidenciaAlvo!.id, ultimo.id)} target="_blank" rel="noreferrer">{ultimo.nomeOriginal} (v{ultimo.versao})</a>
                 : <span className="hint">não anexado</span>}
+              {ultimo && souResponsavel && (
+                <button type="button" className="btn icon ghost small" aria-label="Excluir anexo"
+                  onClick={() => { void onExcluirAnexo(evidenciaAlvo!.id, ultimo.id); }}>
+                  <Trash2 size={13} strokeWidth={1.75} aria-hidden />
+                </button>
+              )}
               {souResponsavel && (
                 <label className="btn small ghost">
                   <Upload size={13} strokeWidth={1.75} aria-hidden /> {enviando === tipo.codigo ? 'Enviando…' : (ultimo ? 'Retificar' : 'Enviar')}
@@ -421,31 +505,68 @@ function BlocoValidacao({ o, souResponsavel, eGestor, onMudou }: {
       {evidenciaAlvo && souResponsavel && (
         <div className="row section-gap">
           <input className="input" placeholder="Motivo da retificação (se for o caso)" value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+          {o.usaResultadoPeriodo && (
+            <>
+              <select className="input" value={resultadoIrpj} onChange={(e) => setResultadoIrpj(e.target.value)}
+                title="Resultado do período para IRPJ — não há apuração automática no Focco">
+                <option value="">IRPJ: não informar</option>
+                <option value="lucro">IRPJ: deu lucro</option>
+                <option value="prejuizo">IRPJ: deu prejuízo</option>
+              </select>
+              <select className="input" value={resultadoCsll} onChange={(e) => setResultadoCsll(e.target.value)}
+                title="Resultado do período para CSLL — não há apuração automática no Focco">
+                <option value="">CSLL: não informar</option>
+                <option value="lucro">CSLL: deu lucro</option>
+                <option value="prejuizo">CSLL: deu prejuízo</option>
+              </select>
+            </>
+          )}
           <button type="button" className="btn small primary" disabled={validando} onClick={() => { void validar(); }}>
             {validando ? 'Validando…' : 'Rodar validação'}
+          </button>
+          <button type="button" className="btn small ghost" onClick={() => { setMotivo(''); setResultadoIrpj(''); setResultadoCsll(''); }}>
+            Limpar
           </button>
         </div>
       )}
 
-      {execucoes[0] && <RelatorioValidacao execucao={execucoes[0]} eGestor={eGestor} onLiberar={liberar} />}
+      {execucoes[0] && (
+        <RelatorioValidacao execucao={execucoes[0]} eGestor={eGestor} situacaoOcorrencia={o.situacao}
+          anexos={evidenciaAlvo?.anexos ?? []} onLiberar={liberar} onRecusar={recusar} />
+      )}
     </div>
   );
 }
 
-function RelatorioValidacao({ execucao, eGestor, onLiberar }: {
-  execucao: ValidacaoExecucao; eGestor: boolean; onLiberar: (vid: number, motivo: string) => void;
+function RelatorioValidacao({ execucao, eGestor, situacaoOcorrencia, anexos, onLiberar, onRecusar }: {
+  execucao: ValidacaoExecucao; eGestor: boolean; situacaoOcorrencia: SituacaoOcorrencia; anexos: Anexo[];
+  onLiberar: (vid: number, motivo: string) => void; onRecusar: (vid: number, motivo: string) => void;
 }) {
-  const [motivoLiberacao, setMotivoLiberacao] = useState('');
+  const [motivoDecisao, setMotivoDecisao] = useState('');
   const itens = [...execucao.itens].sort((a, b) => ORDEM_STATUS[a.status] - ORDEM_STATUS[b.status]);
   const tom = TOM_RESULTADO_GERAL[execucao.resultadoGeral];
+  const pendenteDecisaoGestor = execucao.resultadoGeral === 'reprovado' && !execucao.liberadoPor;
+  // Sem anexo nenhum agora, ou algum anexado depois desta rodada (substituição/retificação) — o relatório
+  // abaixo é histórico (nunca apagado), mas não reflete mais o que está anexado nesta evidência agora.
+  const desatualizado = !anexos.length || anexos.some((a) => a.enviadoEm > execucao.executadoEm);
   return (
     <div className="card section-gap">
       <div className="row spread">
         <span className={`tag${tom ? ` ${tom}` : ''}`}>Validação v{execucao.versao} · {ROTULO_RESULTADO_GERAL[execucao.resultadoGeral]}</span>
         <span className="hint">{execucao.executadoPor} · {new Date(execucao.executadoEm).toLocaleString('pt-BR')}</span>
       </div>
+      {desatualizado && (
+        <div className="notice warn">
+          {anexos.length
+            ? 'Há anexo mais recente do que esta validação — os resultados abaixo podem não refletir o documento atual. Rode a validação de novo.'
+            : 'O documento usado nesta validação não está mais anexado — os resultados abaixo são só histórico. Anexe de novo e rode a validação.'}
+        </div>
+      )}
       {execucao.liberadoPor && (
         <div className="notice ok">Exceção liberada por {execucao.liberadoPor}: {execucao.liberadoMotivo}</div>
+      )}
+      {pendenteDecisaoGestor && situacaoOcorrencia === 'pendente_liberacao' && !eGestor && (
+        <div className="notice warn">Conclusão pendente de liberação do gestor — avise ou aguarde a decisão.</div>
       )}
       <div className="twrap">
         <table className="t">
@@ -467,11 +588,13 @@ function RelatorioValidacao({ execucao, eGestor, onLiberar }: {
           </tbody>
         </table>
       </div>
-      {execucao.resultadoGeral === 'reprovado' && !execucao.liberadoPor && eGestor && (
+      {pendenteDecisaoGestor && eGestor && (
         <div className="row section-gap">
-          <input className="input" placeholder="Motivo da liberação" value={motivoLiberacao} onChange={(e) => setMotivoLiberacao(e.target.value)} />
-          <button type="button" className="btn small" disabled={!motivoLiberacao.trim()}
-            onClick={() => onLiberar(execucao.id, motivoLiberacao)}>Liberar exceção</button>
+          <input className="input" placeholder="Motivo da decisão" value={motivoDecisao} onChange={(e) => setMotivoDecisao(e.target.value)} />
+          <button type="button" className="btn small" disabled={!motivoDecisao.trim()}
+            onClick={() => onLiberar(execucao.id, motivoDecisao)}>Liberar exceção</button>
+          <button type="button" className="btn small ghost" disabled={!motivoDecisao.trim()}
+            onClick={() => onRecusar(execucao.id, motivoDecisao)}>Recusar</button>
         </div>
       )}
     </div>

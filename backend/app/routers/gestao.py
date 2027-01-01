@@ -8,7 +8,9 @@
   PUT    /api/gestao/processos/{id}/acompanhamento     situação, próximo prazo e observações (responsável)
   PUT    /api/gestao/intimacoes/{id}/acompanhamento    situação e observações (responsável)
   POST · PUT /{id} · DELETE /{id}  em /api/gestao/{obrigacoes|certificados|atividades|processos|intimacoes}   cadastros
-O fechamento do balancete (árvore do plano) fica em `routers/gestao_balancete.py`.
+  GET /api/gestao/atividades/{id}/comentarios · POST · PUT/DELETE /comentarios/{cid}   comentários da atividade
+O fechamento do balancete (árvore do plano) fica em `routers/gestao_balancete.py`; os comentários de
+ocorrências ficam em `routers/gestao_ocorrencias.py` (ver `gestao_comentarios_service.py` para o modelo comum).
 """
 from typing import Annotated, Literal
 
@@ -19,11 +21,14 @@ from app.database import get_db
 from app.models.gestao import GestaoAtividade, GestaoCertificado, GestaoIntimacao, GestaoProcesso
 from app.schemas import ApiResponse, SessionUser
 from app.schemas_gestao import (
-    AcompanhamentoIntimacaoIn, AcompanhamentoProcessoIn, Atividade, AtividadeIn, Certificado, CertificadoIn, Conclusao,
-    ConclusaoIn, Contexto, Intimacao, IntimacaoIn, Obrigacao, ObrigacaoIn, Processo, ProcessoIn, Registros,
+    AcompanhamentoIntimacaoIn, AcompanhamentoProcessoIn, Atividade, AtividadeIn, Certificado, CertificadoIn, Comentario,
+    ComentarioEditarIn, ComentarioIn, Conclusao, ConclusaoIn, Contexto, Intimacao, IntimacaoIn, Obrigacao, ObrigacaoIn,
+    Processo, ProcessoIn, Registros,
 )
 from app.security.gate import usuario_logado
+from app.services import gestao_comentarios_service as comentarios
 from app.services import gestao_service as svc
+from app.services.gestao_comentarios_service import SemPermissao as SemPermissaoComentario
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
 router = APIRouter(prefix="/api/gestao", tags=["gestao"])
@@ -36,6 +41,8 @@ def _executa(fn, *args):
         return fn(*args)
     except NaoEncontrado as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SemPermissaoComentario as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except RegraGestao as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -158,4 +165,33 @@ def alterar_intimacao(body: IntimacaoIn, iid: Id, db: Session = Depends(get_db),
 @router.delete("/intimacoes/{iid}", response_model=ApiResponse[None])
 def excluir_intimacao(iid: Id, db: Session = Depends(get_db), _u: SessionUser = Depends(usuario_logado)):
     _executa(svc.excluir, db, GestaoIntimacao, iid)
+    return ApiResponse(data=None)
+
+
+# ---------------------------------------------------------------- comentários da atividade ----
+def _visivel_atividade(db: Session, u: SessionUser, aid: int) -> None:
+    svc._visivel(db, GestaoAtividade, aid, u)
+
+
+@router.get("/atividades/{aid}/comentarios", response_model=ApiResponse[list[Comentario]])
+def listar_comentarios_atividade(aid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    _executa(_visivel_atividade, db, u, aid)
+    return ApiResponse(data=comentarios.listar(db, u, "atividade", str(aid)))
+
+
+@router.post("/atividades/{aid}/comentarios", response_model=ApiResponse[Comentario], status_code=201)
+def criar_comentario_atividade(body: ComentarioIn, aid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    _executa(_visivel_atividade, db, u, aid)
+    return ApiResponse(data=_executa(comentarios.criar, db, u, "atividade", str(aid), body.texto, body.respostaA))
+
+
+@router.put("/atividades/{aid}/comentarios/{cid}", response_model=ApiResponse[Comentario])
+def editar_comentario_atividade(body: ComentarioEditarIn, aid: Id, cid: Id, db: Session = Depends(get_db),
+                                 u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(comentarios.editar, db, u, cid, body.texto))
+
+
+@router.delete("/atividades/{aid}/comentarios/{cid}", response_model=ApiResponse[None])
+def excluir_comentario_atividade(aid: Id, cid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    _executa(comentarios.excluir, db, u, cid)
     return ApiResponse(data=None)

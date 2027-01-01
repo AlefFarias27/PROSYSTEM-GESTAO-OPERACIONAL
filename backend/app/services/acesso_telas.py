@@ -23,8 +23,8 @@ TELAS: tuple[tuple[str, str, str], ...] = (
     # Planejamento de Atividades (Fase 1): catálogo canônico de atividades e perfis de empresa.
     ("utilitarios/gestao/catalogo", "Gestão Operacional › Catálogo de atividades", "Utilitários"),
     ("utilitarios/gestao/perfis", "Gestão Operacional › Perfis de empresa", "Utilitários"),
-    ("utilitarios/gestao/validacoes", "Gestão Operacional › Motor de validação (MIT)", "Utilitários"),
     ("utilitarios/gestao/vinculos", "Gestão Operacional › Vínculo com o legado", "Utilitários"),
+    ("utilitarios/gestao/setores", "Gestão Operacional › Setores", "Utilitários"),
     # Id mantido (gestao/planejamento) para não invalidar permissões já concedidas: só a tela mudou de
     # lugar no menu (agora é uma aba de Utilitários), o id da Central de Acesso continua o mesmo.
     ("gestao/planejamento", "Gestão Operacional › Planejamento mensal (De Acordo)", "Utilitários"),
@@ -43,8 +43,11 @@ _CAL = (TELA_CALENDARIO,)
 # Catálogo/perfis do Planejamento de Atividades: quem edita qualquer uma das duas abas pode gravar na outra
 # (catálogo e perfis se referenciam o tempo todo — separar a permissão deixaria o cadastro inconsistente).
 _PLAN_CAD = ("utilitarios/gestao/catalogo", "utilitarios/gestao/perfis")
-_VALIDACOES = ("utilitarios/gestao/validacoes",)
+# Códigos/prazos do MIT: cadastro de apoio movido para dentro da tela do Catálogo (aba "Documentos e
+# validação" do modelo MIT) — não é mais uma tela própria de Utilitários.
+_VALIDACOES = ("utilitarios/gestao/catalogo",)
 _VINCULOS = ("utilitarios/gestao/vinculos",)
+_SETORES = ("utilitarios/gestao/setores",)
 
 
 def _telas_lista(params: Mapping[str, str]) -> tuple[str, ...]:
@@ -75,6 +78,10 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "GET /api/gestao/atividades/{aid}/conclusoes": (_GESTAO, VER),
     "POST /api/gestao/atividades/{aid}/concluir": (("gestao/fiscais",), EDITAR),
     "POST /api/gestao/atividades/{aid}/desfazer": (("gestao/fiscais",), EDITAR),
+    "GET /api/gestao/atividades/{aid}/comentarios": (_GESTAO, VER),
+    "POST /api/gestao/atividades/{aid}/comentarios": (("gestao/fiscais",), EDITAR),
+    "PUT /api/gestao/atividades/{aid}/comentarios/{cid}": (("gestao/fiscais",), EDITAR),
+    "DELETE /api/gestao/atividades/{aid}/comentarios/{cid}": (("gestao/fiscais",), EDITAR),
     "PUT /api/gestao/processos/{pid}/acompanhamento": (("gestao/tramita",), EDITAR),
     "PUT /api/gestao/intimacoes/{iid}/acompanhamento": (("gestao/intimacoes",), EDITAR),
     "POST /api/gestao/obrigacoes": (_CAD, EDITAR),
@@ -102,6 +109,13 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "DELETE /api/gestao/balancete/prazos/{rid}": (_CAD, EDITAR),
     "PUT /api/gestao/balancete/responsaveis": (_CAD, EDITAR),
     "DELETE /api/gestao/balancete/responsaveis/{rid}": (_CAD, EDITAR),
+    "DELETE /api/gestao/balancete/regras/{competencia}": (_CAD, EDITAR),
+    "POST /api/gestao/balancete/competencias/{competencia}/ocultar": (_CAD, EDITAR),
+    "POST /api/gestao/balancete/competencias/{competencia}/gerar": (_CAD, EDITAR),
+    "GET /api/gestao/balancete/comentarios": (("gestao/contabeis", TELA_CADASTROS), VER),
+    "POST /api/gestao/balancete/comentarios": (("gestao/contabeis",), EDITAR),
+    "PUT /api/gestao/balancete/comentarios/{cid}": (("gestao/contabeis",), EDITAR),
+    "DELETE /api/gestao/balancete/comentarios/{cid}": (("gestao/contabeis",), EDITAR),
     # Calendário de dias não úteis (prazo em dia útil do balancete)
     "GET /api/gestao/calendarios": ((TELA_CALENDARIO, TELA_CADASTROS), VER),
     "POST /api/gestao/calendarios": (_CAL, EDITAR),
@@ -123,12 +137,16 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "GET /api/gestao/atividades-modelo/{mid}/regras-validacao": (_PLAN_CAD, VER),
     "PUT /api/gestao/atividades-modelo/{mid}/regras-validacao/{rid}": (_PLAN_CAD, EDITAR),
     "DELETE /api/gestao/atividades-modelo/{mid}/regras-validacao/{rid}": (_PLAN_CAD, EDITAR),
+    # Mapeador visual (subir um documento de exemplo e clicar no campo) — mesma permissão do Catálogo.
+    "POST /api/gestao/validacao/exemplos/pdf": (_PLAN_CAD, EDITAR),
+    "POST /api/gestao/validacao/exemplos/xml": (_PLAN_CAD, EDITAR),
+    "POST /api/gestao/validacao/exemplos/sugerir-campo": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/validacao/exemplos/anexos": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/validacao/exemplos/anexos/{aid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/validacao/exemplos/anexos/{aid}/arquivo": (_PLAN_CAD, EDITAR),
     "GET /api/gestao/mit/codigos": (_VALIDACOES, VER),
     "PUT /api/gestao/mit/codigos/{cid}": (_VALIDACOES, EDITAR),
     "DELETE /api/gestao/mit/codigos/{cid}": (_VALIDACOES, EDITAR),
-    "GET /api/gestao/mit/conta-tributo": (_VALIDACOES, VER),
-    "PUT /api/gestao/mit/conta-tributo/{cid}": (_VALIDACOES, EDITAR),
-    "DELETE /api/gestao/mit/conta-tributo/{cid}": (_VALIDACOES, EDITAR),
     "GET /api/gestao/mit/prazos": (_VALIDACOES, VER),
     "PUT /api/gestao/mit/prazos/{pid}": (_VALIDACOES, EDITAR),
     "DELETE /api/gestao/mit/prazos/{pid}": (_VALIDACOES, EDITAR),
@@ -151,6 +169,43 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "GET /api/gestao/empresas/{empresa}/excecoes": (_PLAN_CAD, VER),
     "PUT /api/gestao/empresas/{empresa}/excecoes": (_PLAN_CAD, EDITAR),
     "DELETE /api/gestao/empresas/{empresa}/excecoes/{rid}": (_PLAN_CAD, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/inscricoes": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/inscricoes": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/inscricoes/{rid}": (_CAD, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/estabelecimentos": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/estabelecimentos": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/estabelecimentos/{rid}": (_CAD, EDITAR),
+    # Responsável (pessoa) pela empresa, com vigência — Setores (organograma).
+    "GET /api/gestao/empresas/{empresa}/responsaveis": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/responsaveis": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/responsaveis/{rid}": (_CAD, EDITAR),
+    # Setores: hierarquia de pessoas (organograma), com vigência e exceções de subordinação múltipla — tela
+    # própria de Utilitários (como Calendário/Catálogo/Perfis), não a de Cadastros.
+    "GET /api/gestao/setores": (_SETORES, VER),
+    "POST /api/gestao/setores": (_SETORES, EDITAR),
+    "PUT /api/gestao/setores/{sid}": (_SETORES, EDITAR),
+    "DELETE /api/gestao/setores/{sid}": (_SETORES, EDITAR),
+    "PUT /api/gestao/setores/membros": (_SETORES, EDITAR),
+    "DELETE /api/gestao/setores/membros/{mid}": (_SETORES, EDITAR),
+    # Parametrização tributária por empresa/ano (regime cadastrado p/ o motor do MIT comparar) — Cadastros;
+    # catálogo global de código de receita esperado fica junto dos outros cadastros de apoio do MIT.
+    "GET /api/gestao/empresas/{empresa}/parametrizacao-tributaria": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/parametrizacao-tributaria": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/parametrizacao-tributaria/{rid}": (_CAD, EDITAR),
+    "GET /api/gestao/codigos-receita": (_VALIDACOES, VER),
+    "PUT /api/gestao/codigos-receita/{rid}": (_VALIDACOES, EDITAR),
+    "DELETE /api/gestao/codigos-receita/{rid}": (_VALIDACOES, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/codigo-receita-excecoes": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/codigo-receita-excecoes": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/codigo-receita-excecoes/{rid}": (_CAD, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/parcelamentos": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/parcelamentos": (_CAD, EDITAR),
+    "DELETE /api/gestao/empresas/{empresa}/parcelamentos/{rid}": (_CAD, EDITAR),
+    "GET /api/gestao/prefeituras": (_VALIDACOES, VER),
+    "PUT /api/gestao/prefeituras/{rid}": (_VALIDACOES, EDITAR),
+    "DELETE /api/gestao/prefeituras/{rid}": (_VALIDACOES, EDITAR),
+    "GET /api/gestao/empresas/{empresa}/prefeituras": (_CAD, VER),
+    "PUT /api/gestao/empresas/{empresa}/prefeituras": (_CAD, EDITAR),
     # Cadastro genérico de valores de lista (combobox com busca e criação inline): "orgao" é de Intimações
     # (Cadastros); "departamento"/"referencia_normativa" são do Catálogo — regra por parâmetro da rota.
     "GET /api/gestao/listas/{categoria}": (_telas_lista, VER),
@@ -167,6 +222,8 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "POST /api/gestao/planejamento/{competencia}/devolver": (("gestao/planejamento",), EDITAR),
     "POST /api/gestao/planejamento/{competencia}/liberar": (("gestao/planejamento",), EDITAR),
     "POST /api/gestao/planejamento/{competencia}/versao-complementar": (("gestao/planejamento",), EDITAR),
+    "POST /api/gestao/planejamento/{competencia}/gerar-complementar": (("gestao/planejamento",), EDITAR),
+    "DELETE /api/gestao/planejamento/{competencia}": (("gestao/planejamento",), EDITAR),
     # Execução de ocorrências (Fase 4): leitura para quem vê a tela; mudança de status/checklist/evidência é do
     # responsável (verificado no service) ou gestor; dependências e revisão são checadas também no service.
     "GET /api/gestao/ocorrencias": (("gestao/ocorrencias",), VER),
@@ -177,12 +234,18 @@ ROTAS: dict[str, tuple[Telas, str]] = {
     "POST /api/gestao/ocorrencias/{oid}/evidencias": (("gestao/ocorrencias",), EDITAR),
     "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/anexos": (("gestao/ocorrencias",), EDITAR),
     "GET /api/gestao/ocorrencias/{oid}/evidencias/{eid}/anexos/{aid}/arquivo": (("gestao/ocorrencias",), VER),
+    "DELETE /api/gestao/ocorrencias/{oid}/evidencias/{eid}/anexos/{aid}": (("gestao/ocorrencias",), EDITAR),
     "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validar": (("gestao/ocorrencias",), EDITAR),
     "GET /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validacoes": (("gestao/ocorrencias",), VER),
     "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validacoes/{vid}/liberar": (("gestao/ocorrencias",), EDITAR),
+    "POST /api/gestao/ocorrencias/{oid}/evidencias/{eid}/validacoes/{vid}/recusar": (("gestao/ocorrencias",), EDITAR),
     "POST /api/gestao/ocorrencias/{oid}/revisao": (("gestao/ocorrencias",), EDITAR),
     "PUT /api/gestao/ocorrencias/{oid}/dependencias": (("gestao/ocorrencias",), EDITAR),
     "DELETE /api/gestao/ocorrencias/{oid}/dependencias/{dep_id}": (("gestao/ocorrencias",), EDITAR),
+    "GET /api/gestao/ocorrencias/{oid}/comentarios": (("gestao/ocorrencias",), VER),
+    "POST /api/gestao/ocorrencias/{oid}/comentarios": (("gestao/ocorrencias",), EDITAR),
+    "PUT /api/gestao/ocorrencias/{oid}/comentarios/{cid}": (("gestao/ocorrencias",), EDITAR),
+    "DELETE /api/gestao/ocorrencias/{oid}/comentarios/{cid}": (("gestao/ocorrencias",), EDITAR),
     # Vínculo com o legado (Fase 3): mapeamento é configuração (gestor); reconciliar também.
     "GET /api/gestao/vinculos/mapeamento": (_VINCULOS, VER),
     "PUT /api/gestao/vinculos/mapeamento": (_VINCULOS, EDITAR),

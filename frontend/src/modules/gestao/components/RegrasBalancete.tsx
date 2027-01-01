@@ -100,6 +100,8 @@ export default function RegrasBalancete() {
 
   return (
     <div className="stack">
+      <ApagarRegrasCompetencia podeEditar={podeEditar} onApagado={recarregar} />
+
       <PrazoGeral gerais={gerais} regras={regras} dados={dados} competencia={competencia} podeEditar={podeEditar}
         nomeCal={nomeCal} onSalvo={recarregar} />
 
@@ -146,6 +148,58 @@ export default function RegrasBalancete() {
           sub={`Prazo e responsável das contas do nível 5 em ${competenciaBr(competencia)} · «Definir» grava a regra da conta`}
           colunas={<><th>Prazo</th><th>Responsável</th><th /></>} celulas={celulas} destacar={(no) => bateBusca(no.c, busca)} />
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- apagar regras de uma competência ----
+function ApagarRegrasCompetencia({ podeEditar, onApagado }: { podeEditar: boolean; onApagado: () => void }) {
+  const { toast } = useToast();
+  const [competencia, setCompetencia] = useState('');
+  const [apagando, setApagando] = useState(false);
+
+  const apagar = async () => {
+    if (!competencia) return;
+    if (!window.confirm(`Apagar TODAS as regras de prazo e responsável cadastradas em ${competenciaBr(competencia)}? As situações já marcadas não são afetadas. Esta ação não pode ser desfeita.`)) return;
+    setApagando(true);
+    try {
+      const r = await gestaoApi.excluirRegrasCompetenciaBalancete(competencia);
+      const total = r.prazosRemovidos + r.responsaveisRemovidos;
+      toast(total
+        ? `${total} regra(s) removida(s) (${r.prazosRemovidos} de prazo, ${r.responsaveisRemovidos} de responsável).`
+        : `Nenhuma regra cadastrada exatamente em ${competenciaBr(competencia)} — o prazo/responsável mostrado no balancete pode vir de uma competência anterior (vigência); apagar aqui não muda esse valor.`,
+        total ? 'ok' : 'info');
+      onApagado();
+    } catch (e) {
+      toast(mensagemErro(e), 'err');
+    } finally {
+      setApagando(false);
+    }
+  };
+
+  return (
+    <div className="card tight">
+      <div className="card-h">
+        <div>
+          <h2>Apagar regras de uma competência</h2>
+          <div className="sub">
+            Remove de uma vez todos os prazos e responsáveis (geral ou por conta) cadastrados exatamente no mês
+            escolhido — útil para desfazer um lote cadastrado errado. Não mexe nas situações já marcadas.
+          </div>
+        </div>
+      </div>
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <div className="field" style={{ maxWidth: 170 }}>
+          <label htmlFor="go-apagar-comp">Competência</label>
+          <CampoData id="go-apagar-comp" className="input" tipo="month" value={competencia} onChange={setCompetencia} />
+        </div>
+        <div className="field">
+          <button type="button" className="btn danger" disabled={!podeEditar || apagando || !competencia}
+            onClick={() => { void apagar(); }}>
+            <Trash2 size={14} strokeWidth={1.75} aria-hidden /> {apagando ? 'Apagando…' : 'Apagar regras desta competência'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,7 @@
  * uma aba, e abre na primeira que ela pode ver.
  */
 import {
-  BadgeCheck, CalendarCheck2, CalendarDays, ClipboardList, FileCheck2, Link2, ListTree, UsersRound, type LucideIcon,
+  BadgeCheck, CalendarCheck2, CalendarDays, ClipboardList, Link2, ListTree, Network, UsersRound, type LucideIcon,
 } from 'lucide-react';
 
 export interface AbaUtilitario {
@@ -36,20 +36,20 @@ export const UTILITARIOS: Utilitario[] = [
     dica: 'Cadastros (quem edita é gestor: vê tudo) e o calendário de dias não úteis do prazo do balancete',
     abas: [
       { rota: 'utilitarios/gestao/cadastros', tela: 'utilitarios/gestao/cadastros', rotulo: 'Cadastros', Icone: ClipboardList,
-        sub: 'empresas, fechamento do balancete, obrigações, certificados, atividades, processos e intimações' },
+        sub: 'empresas, fechamento do balancete, certificados, processos e intimações' },
       { rota: 'utilitarios/gestao/calendario', tela: 'utilitarios/gestao/calendario', rotulo: 'Calendário', Icone: CalendarDays,
         sub: 'feriados e dias não úteis usados no prazo em dia útil do balancete' },
       { rota: 'utilitarios/gestao/catalogo', tela: 'utilitarios/gestao/catalogo', rotulo: 'Catálogo de atividades', Icone: ListTree,
         sub: 'atividade canônica, periodicidade, regra de prazo interno/legal, calendário e vínculo com o legado' },
       { rota: 'utilitarios/gestao/perfis', tela: 'utilitarios/gestao/perfis', rotulo: 'Perfis de empresa', Icone: UsersRound,
         sub: 'perfil reutilizável (ex.: Simples Nacional) com as atividades aplicáveis e suas sobrescritas' },
-      { rota: 'utilitarios/gestao/validacoes', tela: 'utilitarios/gestao/validacoes', rotulo: 'Motor de validação (MIT)', Icone: FileCheck2,
-        sub: 'códigos confirmados, conta × tributo (cruzamento com o balancete) e prazos do MIT por competência' },
       { rota: 'utilitarios/gestao/vinculos', tela: 'utilitarios/gestao/vinculos', rotulo: 'Vínculo com o legado', Icone: Link2,
-        sub: 'mapeamento empresa + atividade → registro legado (balancete, certificado, atividade fiscal, processo, intimação) e reconciliação' },
+        sub: 'mapeamento empresa + atividade → registro legado e reconciliação dos vínculos criados na liberação' },
       { rota: 'utilitarios/gestao/planejamento', tela: 'gestao/planejamento', rotulo: 'Planejamento mensal', Icone: CalendarCheck2,
         sub: 'prévia do mês a partir do catálogo e dos perfis, aprovação em lote (De Acordo) e liberação das atividades',
         antiga: 'gestao/planejamento' },
+      { rota: 'utilitarios/gestao/setores', tela: 'utilitarios/gestao/setores', rotulo: 'Setores', Icone: Network,
+        sub: 'organograma: hierarquia de pessoas por setor, com cargo, superior e vigência — cascateia visibilidade' },
     ],
   },
 ];

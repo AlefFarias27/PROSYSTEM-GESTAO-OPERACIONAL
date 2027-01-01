@@ -8,12 +8,15 @@
   POST /api/gestao/ocorrencias/{id}/evidencias          anexa evidência (referência textual/link)
   POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/anexos        anexa arquivo a uma evidência
   GET  /api/gestao/ocorrencias/{id}/evidencias/{eid}/anexos/{aid}/arquivo  baixa o arquivo anexado
+  DELETE /api/gestao/ocorrencias/{id}/evidencias/{eid}/anexos/{aid}      exclui um anexo enviado por engano
   POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/validar       roda o motor de validação (MIT etc.)
   GET  /api/gestao/ocorrencias/{id}/evidencias/{eid}/validacoes    histórico de execuções de validação
-  POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/validacoes/{vid}/liberar  gestor libera reprovação
+  POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/validacoes/{vid}/liberar  gestor aprova reprovação (conclui)
+  POST /api/gestao/ocorrencias/{id}/evidencias/{eid}/validacoes/{vid}/recusar  gestor recusa (volta a pendente)
   POST /api/gestao/ocorrencias/{id}/revisao             revisor aceita ou recusa
   PUT  /api/gestao/ocorrencias/{id}/dependencias        adiciona/atualiza uma dependência (só gestor)
   DELETE /api/gestao/ocorrencias/{id}/dependencias/{did} remove uma dependência (só gestor)
+  GET/POST /api/gestao/ocorrencias/{id}/comentarios · PUT/DELETE /comentarios/{cid}  comentários da ocorrência
 """
 from typing import Annotated, Literal
 
@@ -23,11 +26,14 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas import ApiResponse, SessionUser
+from app.schemas_gestao import Comentario, ComentarioEditarIn, ComentarioIn
 from app.schemas_gestao_planejamento import DependenciaOcorrenciaIn, EvidenciaIn, Ocorrencia, RevisaoIn, TransicaoStatusIn
 from app.schemas_gestao_validacao import LiberarExcecaoIn, ValidacaoExecucao
 from app.security.gate import usuario_logado
+from app.services import gestao_comentarios_service as comentarios
 from app.services import gestao_execucao_service as svc
 from app.services import gestao_validacao_service as validacao_svc
+from app.services.gestao_comentarios_service import SemPermissao as SemPermissaoComentario
 from app.services.gestao_execucao_service import SemPermissao
 from app.services.gestao_service import NaoEncontrado, RegraGestao
 
@@ -40,7 +46,7 @@ def _executa(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except NaoEncontrado as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except SemPermissao as exc:
+    except (SemPermissao, SemPermissaoComentario) as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except RegraGestao as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -93,10 +99,16 @@ def baixar_anexo(oid: Id, eid: Id, aid: Id, db: Session = Depends(get_db), u: Se
     return FileResponse(anexo.caminho, media_type=anexo.mime_tipo or "application/octet-stream", filename=anexo.nome_original)
 
 
+@router.delete("/{oid}/evidencias/{eid}/anexos/{aid}", response_model=ApiResponse[Ocorrencia])
+def excluir_anexo(oid: Id, eid: Id, aid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(svc.excluir_anexo, db, u, oid, eid, aid))
+
+
 @router.post("/{oid}/evidencias/{eid}/validar", response_model=ApiResponse[ValidacaoExecucao], status_code=201)
-def validar(oid: Id, eid: Id, motivoRetificacao: str = Query(""), db: Session = Depends(get_db),
-           u: SessionUser = Depends(usuario_logado)):
-    return ApiResponse(data=_executa(validacao_svc.validar_evidencia, db, u, oid, eid, motivoRetificacao))
+def validar(oid: Id, eid: Id, motivoRetificacao: str = Query(""), resultadoIrpj: str = Query(""),
+           resultadoCsll: str = Query(""), db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(
+        validacao_svc.validar_evidencia, db, u, oid, eid, motivoRetificacao, resultadoIrpj, resultadoCsll))
 
 
 @router.get("/{oid}/evidencias/{eid}/validacoes", response_model=ApiResponse[list[ValidacaoExecucao]])
@@ -108,6 +120,12 @@ def listar_validacoes(oid: Id, eid: Id, db: Session = Depends(get_db), u: Sessio
 def liberar_validacao(body: LiberarExcecaoIn, oid: Id, eid: Id, vid: Id, db: Session = Depends(get_db),
                       u: SessionUser = Depends(usuario_logado)):
     return ApiResponse(data=_executa(validacao_svc.liberar_excecao, db, u, oid, eid, vid, body.motivo))
+
+
+@router.post("/{oid}/evidencias/{eid}/validacoes/{vid}/recusar", response_model=ApiResponse[ValidacaoExecucao])
+def recusar_validacao(body: LiberarExcecaoIn, oid: Id, eid: Id, vid: Id, db: Session = Depends(get_db),
+                      u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(validacao_svc.recusar_liberacao, db, u, oid, eid, vid, body.motivo))
 
 
 @router.post("/{oid}/revisao", response_model=ApiResponse[Ocorrencia])
@@ -123,3 +141,27 @@ def gravar_dependencia(body: DependenciaOcorrenciaIn, oid: Id, db: Session = Dep
 @router.delete("/{oid}/dependencias/{dep_id}", response_model=ApiResponse[Ocorrencia])
 def excluir_dependencia(oid: Id, dep_id: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
     return ApiResponse(data=_executa(svc.excluir_dependencia, db, u, oid, dep_id))
+
+
+# ---------------------------------------------------------------- comentários da ocorrência ----
+@router.get("/{oid}/comentarios", response_model=ApiResponse[list[Comentario]])
+def listar_comentarios(oid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    _executa(svc.obter_ocorrencia, db, u, oid)
+    return ApiResponse(data=comentarios.listar(db, u, "ocorrencia", str(oid)))
+
+
+@router.post("/{oid}/comentarios", response_model=ApiResponse[Comentario], status_code=201)
+def criar_comentario(body: ComentarioIn, oid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    _executa(svc.obter_ocorrencia, db, u, oid)
+    return ApiResponse(data=_executa(comentarios.criar, db, u, "ocorrencia", str(oid), body.texto, body.respostaA))
+
+
+@router.put("/{oid}/comentarios/{cid}", response_model=ApiResponse[Comentario])
+def editar_comentario(body: ComentarioEditarIn, oid: Id, cid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    return ApiResponse(data=_executa(comentarios.editar, db, u, cid, body.texto))
+
+
+@router.delete("/{oid}/comentarios/{cid}", response_model=ApiResponse[None])
+def excluir_comentario(oid: Id, cid: Id, db: Session = Depends(get_db), u: SessionUser = Depends(usuario_logado)):
+    _executa(comentarios.excluir, db, u, cid)
+    return ApiResponse(data=None)

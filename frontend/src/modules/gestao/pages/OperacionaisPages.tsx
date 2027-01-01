@@ -5,11 +5,11 @@
  * cadastro pelo «Editar». O cadastro novo fica em Utilitários › Gestão Operacional › Cadastros.
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import { Check, History, Pencil, RefreshCw } from 'lucide-react';
+import { Check, History, MessageSquareText, Pencil, RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { usePodeEditar } from '../../../context/AcessoContext';
 import { useGestao } from '../GestaoContext';
-import { AcompanharModal, ConcluirModal, HistoricoModal } from '../components/AcoesModais';
+import { AcompanharModal, ComentariosAtividadeModal, ConcluirModal, HistoricoModal } from '../components/AcoesModais';
 import { BarraFiltros, Carregando, Prazo, SituacaoTag } from '../components/Comuns';
 import FormularioModal, { type Alvo } from '../components/FormularioModal';
 import { FILTROS_VAZIOS, filtrar, filtroAtivo, filtrosDaUrl, type FiltrosEstado } from '../core/filtros';
@@ -104,6 +104,7 @@ function Atividades() {
   const [f, setF] = useState<FiltrosEstado>(FILTROS_VAZIOS);
   const [concluir, setConcluir] = useState<Atividade | null>(null);
   const [historico, setHistorico] = useState<Atividade | null>(null);
+  const [comentar, setComentar] = useState<Atividade | null>(null);
   const [editar, setEditar] = useState<Alvo | null>(null);
   const lista = useMemo(() => filtrar(registros?.atividades ?? [], f, {
     texto: (a) => `${a.descricao} ${a.obrigacaoNome} ${a.obs} ${nomeEmpresa(a.empresa, a.empresaNome)} ${nomeUsuario(a.responsavel)}`,
@@ -141,6 +142,9 @@ function Atividades() {
                     <button type="button" className="btn small ghost" onClick={() => setHistorico(a)} title="Histórico de conclusões">
                       <History size={13} strokeWidth={1.75} aria-hidden /> {a.conclusoes}
                     </button>
+                    <button type="button" className="btn small ghost" onClick={() => setComentar(a)} title="Comentários">
+                      <MessageSquareText size={13} strokeWidth={1.75} aria-hidden />
+                    </button>
                     {contexto?.gestor && <BotaoEditar onClick={() => setEditar({ tipo: 'atividade', item: a })} />}
                   </td>
                 </tr>
@@ -152,6 +156,7 @@ function Atividades() {
       </div>
       {concluir && <ConcluirModal atividade={concluir} onFechar={() => setConcluir(null)} />}
       {historico && <HistoricoModal atividade={historico} onFechar={() => setHistorico(null)} />}
+      {comentar && <ComentariosAtividadeModal atividade={comentar} onFechar={() => setComentar(null)} />}
       {editar && <FormularioModal alvo={editar} onFechar={() => setEditar(null)} />}
     </>
   );

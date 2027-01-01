@@ -196,6 +196,17 @@ def test_cadastros_e_visao_por_responsavel(cliente, pessoas, focco):
         "situacao": "Aguardando retorno", "prazo": "2026-12-15", "obs": "protocolado"}))
     assert (p["situacao"], p["prazo"], p["obs"], p["alteradoPor"]) == ("Aguardando retorno", "2026-12-15", "protocolado", "sandy")
 
+    # Comentários na atividade: de quem tem acesso à tela; editar só quem escreveu, excluir autor ou gestor
+    com = _dados(sandy.post(f"{B}/atividades/{folha['id']}/comentarios", json={"texto": "falta o recibo do último mês"}))
+    assert com["autor"] == "sandy" and com["podeEditar"]
+    assert jonathan.put(f"{B}/atividades/{folha['id']}/comentarios/{com['id']}", json={"texto": "x"}).status_code == 403
+    resp = _dados(jessica.post(f"{B}/atividades/{folha['id']}/comentarios",
+                                json={"texto": "já entreguei", "respostaA": com["id"]}))
+    assert resp["respostaA"] == com["id"]
+    assert [c["texto"] for c in _dados(sandy.get(f"{B}/atividades/{folha['id']}/comentarios"))] == ["falta o recibo do último mês", "já entreguei"]
+    assert jonathan.delete(f"{B}/atividades/{folha['id']}/comentarios/{com['id']}").status_code == 403   # nem autor nem gestor
+    assert jessica.delete(f"{B}/atividades/{folha['id']}/comentarios/{com['id']}").status_code == 200    # gestor
+
     # Excluir a atividade leva o histórico junto
     _dados(jessica.delete(f"{B}/atividades/{folha['id']}"))
     assert jessica.get(f"{B}/atividades/{folha['id']}/conclusoes").status_code == 404
@@ -255,13 +266,22 @@ def test_fechamento_do_balancete(cliente, pessoas, focco):
     assert [c["conta"] for c in so_sandy["contas"]] == ["1", "11", "1102", "110201", "1102010001"]
 
     # Marcar: o responsável ou o gestor; só analítica do plano da empresa
-    def marca(quem, conta, situacao, obs=""):
+    def marca(quem, conta, situacao):
         return quem.put(f"{BAL}/situacao", json={"empresa": "9001", "competencia": "2026-10", "conta": conta,
-                                                 "situacao": situacao, "obs": obs})
+                                                 "situacao": situacao})
+
+    def comentar(quem, conta, texto, resposta_a=None):
+        corpo = {"empresa": "9001", "competencia": "2026-10", "conta": conta, "texto": texto}
+        if resposta_a is not None:
+            corpo["respostaA"] = resposta_a
+        return quem.post(f"{BAL}/comentarios", json=corpo)
+
     m = _dados(marca(sandy, "1102010001", "ok"))
     assert (m["situacao"], m["marcadoPor"], m["prazo"]) == ("ok", "sandy", "2026-11-09") and m["marcadoEm"]
     assert marca(sandy, "1101020001", "ok").status_code == 403                 # é do Jonathan em outubro
-    assert _dados(marca(jonathan, "1101020001", "andamento", "aguardando extrato"))["obs"] == "aguardando extrato"
+    c1 = _dados(comentar(jonathan, "1101020001", "aguardando extrato"))
+    assert c1["autor"] == "jonathan" and c1["podeEditar"] and c1["podeExcluir"] and c1["respostaA"] is None
+    assert _dados(marca(jonathan, "1101020001", "andamento"))["totalComentarios"] == 1
     assert _dados(marca(jessica, "2101010001", "na"))["marcadoPor"] == "jessica"
     assert marca(jessica, "110102", "ok").status_code == 422                   # sintética
     assert marca(jessica, "1101020009", "ok").status_code == 422               # inativa
@@ -272,10 +292,25 @@ def test_fechamento_do_balancete(cliente, pessoas, focco):
         "1101020001": "andamento", "1101020002": "", "1102010001": "ok", "2101010001": "na"}
     assert _dados(marca(sandy, "1102010001", ""))["situacao"] == ""            # volta a pendente
 
-    # Pendente de terceiros: motivo obrigatório; resolvida ao sair dessa situação para outra
-    assert marca(sandy, "1102010001", "pendente_terceiros").status_code == 422                     # sem motivo
-    m = _dados(marca(sandy, "1102010001", "pendente_terceiros", "aguardando certidão do contador externo"))
-    assert (m["situacao"], m["obs"], m["pendenciaResolvidaEm"]) == ("pendente_terceiros", "aguardando certidão do contador externo", None)
+    # Comentários: qualquer conta, qualquer situação; editar só quem escreveu, excluir autor ou gestor; resposta
+    assert jessica.put(f"{BAL}/comentarios/{c1['id']}", json={"texto": "editado"}).status_code == 403   # não é autor
+    assert _dados(jonathan.put(f"{BAL}/comentarios/{c1['id']}", json={"texto": "editado"}))["texto"] == "editado"
+    c2 = _dados(comentar(sandy, "1101020001", "respondendo", resposta_a=c1["id"]))
+    assert c2["respostaA"] == c1["id"]
+    assert jonathan.delete(f"{BAL}/comentarios/{c2['id']}").status_code == 403           # nem autor nem gestor
+    assert jessica.delete(f"{BAL}/comentarios/{c2['id']}").status_code == 200            # gestor pode
+    lista = _dados(jessica.get(f"{BAL}/comentarios", params={"empresa": "9001", "competencia": "2026-10", "conta": "1101020001"}))
+    assert [c["texto"] for c in lista] == ["editado"]
+
+    # Pendente de terceiros: precisa de pelo menos um comentário (o motivo); resolvida ao sair dessa situação
+    assert marca(sandy, "1102010001", "pendente_terceiros").status_code == 422                     # sem comentário
+    _dados(comentar(sandy, "1102010001", "aguardando certidão do contador externo"))
+    m = _dados(marca(sandy, "1102010001", "pendente_terceiros"))
+    assert (m["situacao"], m["totalComentarios"], m["pendenciaResolvidaEm"]) == ("pendente_terceiros", 1, None)
+    # No resumo, pendente de terceiros conta à parte de "pendentes" (sem marca).
+    res_pt = _dados(jessica.get(f"{BAL}/resumo", params={"competencia": "2026-10"}))
+    sandy_pt = {r["responsavel"]: r for r in res_pt["empresas"][0]["porResponsavel"]}["sandy"]
+    assert (sandy_pt["pendentes"], sandy_pt["pendentesTerceiros"]) == (0, 1)
     m = _dados(marca(sandy, "1102010001", "ok"))
     assert m["situacao"] == "ok" and m["pendenciaResolvidaEm"]
     assert _dados(marca(sandy, "1102010001", ""))["situacao"] == ""            # volta a pendente (limpa de novo)
@@ -303,6 +338,66 @@ def test_fechamento_do_balancete(cliente, pessoas, focco):
     dez = _folhas(_dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2026-12"})))
     assert dez["1101020001"]["origemPrazo"] == "grupo"
     assert jessica.delete(f"{BAL}/prazos/{herda['id']}").status_code == 404
+
+
+def test_excluir_regras_de_uma_competencia_do_balancete(cliente, pessoas, focco):
+    """Apaga de uma vez os prazos e responsáveis cadastrados exatamente numa competência — sem mexer nos de
+    outras competências nem nas situações já marcadas."""
+    jessica = pessoas["jessica"]
+    _dados(jessica.put(f"{BAL}/prazos", json={"competencia": "2033-01", "diaUtil": 5}))
+    _dados(jessica.put(f"{BAL}/prazos", json={"conta": "110102", "competencia": "2033-01", "diaUtil": 3}))
+    _dados(jessica.put(f"{BAL}/responsaveis", json={"conta": "11", "competencia": "2033-01", "responsavel": "sandy"}))
+    outra = _dados(jessica.put(f"{BAL}/prazos", json={"competencia": "2033-02", "diaUtil": 7}))
+    _dados(jessica.put(f"{BAL}/situacao", json={"empresa": "9001", "competencia": "2033-01",
+                                                "conta": "1102010001", "situacao": "ok"}))
+
+    r = _dados(jessica.delete(f"{BAL}/regras/2033-01"))
+    assert r == {"prazosRemovidos": 2, "responsaveisRemovidos": 1}
+
+    regras = _dados(jessica.get(f"{BAL}/regras"))
+    assert not any(p["competencia"] == "2033-01" for p in regras["prazos"])
+    assert not any(r["competencia"] == "2033-01" for r in regras["responsaveis"])
+    assert any(p["id"] == outra["id"] for p in regras["prazos"])  # outra competência não foi tocada
+
+    # A situação já marcada continua valendo — "apagar regras" não mexe em gestao_bal_situacoes.
+    f = _folhas(_dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2033-01"})))
+    assert f["1102010001"]["situacao"] == "ok"
+
+    # Competência sem nenhuma regra: no-op, não dá erro.
+    assert _dados(jessica.delete(f"{BAL}/regras/2033-01")) == {"prazosRemovidos": 0, "responsaveisRemovidos": 0}
+
+
+def test_ocultar_e_gerar_competencia_do_balancete(cliente, pessoas, focco):
+    """"Apagar competência" esconde a árvore (e o resumo) sem apagar nada; "gerar" traz tudo de volta."""
+    jessica, sandy = pessoas["jessica"], pessoas["sandy"]
+    _dados(jessica.put(f"{BAL}/situacao", json={"empresa": "9001", "competencia": "2033-03",
+                                                "conta": "1102010001", "situacao": "ok"}))
+    bal = _dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2033-03"}))
+    assert bal["gerada"] is True and bal["contas"]
+    resumo = _dados(jessica.get(f"{BAL}/resumo", params={"competencia": "2033-03"}))
+    assert resumo["gerada"] is True and resumo["empresas"]
+
+    assert sandy.post(f"{BAL}/competencias/2033-03/ocultar").status_code == 403  # não é gestor (sem Cadastros)
+
+    assert _dados(jessica.post(f"{BAL}/competencias/2033-03/ocultar")) is None
+    bal = _dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2033-03"}))
+    assert bal["gerada"] is False and bal["contas"] == []
+    resumo = _dados(jessica.get(f"{BAL}/resumo", params={"competencia": "2033-03"}))
+    assert resumo["gerada"] is False and resumo["empresas"] == []
+    # Outra competência não é afetada.
+    assert _dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2033-04"}))["gerada"] is True
+
+    # Idempotente: ocultar de novo não dá erro.
+    assert _dados(jessica.post(f"{BAL}/competencias/2033-03/ocultar")) is None
+
+    assert _dados(jessica.post(f"{BAL}/competencias/2033-03/gerar")) is None
+    bal = _dados(jessica.get(BAL, params={"empresa": "9001", "competencia": "2033-03"}))
+    assert bal["gerada"] is True
+    # A situação marcada antes de ocultar continua lá — nada foi perdido.
+    assert _folhas(bal)["1102010001"]["situacao"] == "ok"
+
+    # Idempotente: gerar de novo (já gerada) não dá erro.
+    assert _dados(jessica.post(f"{BAL}/competencias/2033-03/gerar")) is None
 
 
 def test_calendario_de_dias_nao_uteis(cliente, pessoas, focco):

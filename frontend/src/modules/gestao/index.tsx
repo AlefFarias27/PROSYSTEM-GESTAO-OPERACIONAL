@@ -20,18 +20,21 @@ export { default as GestaoCatalogoPage } from './pages/CatalogoPage';
 export { default as GestaoPerfisPage } from './pages/PerfisPage';
 export { default as GestaoPlanejamentoPage } from './pages/PlanejamentoMensalPage';
 export { default as GestaoOcorrenciasPage } from './pages/OcorrenciasPage';
-export { default as GestaoValidacoesPage } from './pages/ValidacoesPage';
 export { default as GestaoVinculosPage } from './pages/VinculosPage';
+export { default as GestaoSetoresPage } from './pages/SetoresPage';
 export {
   AtividadesPage as GestaoAtividadesPage, CertificadosPage as GestaoCertificadosPage, IntimacoesPage as GestaoIntimacoesPage,
   ProcessosPage as GestaoProcessosPage,
 } from './pages/OperacionaisPages';
 
-/** Topo: o gestor alterna entre todos os registros e só os seus; os demais veem só os seus. */
+/** Topo: o gestor, ou quem tem subordinado na hierarquia de Setores, alterna entre todos os registros (os
+ * seus e os de quem está abaixo) e só os seus; os demais veem só os seus, sem alternador. */
 export function GestaoAcoes() {
   const { contexto, escopo, setEscopo } = useGestao();
   if (!contexto) return null;
-  if (!contexto.gestor) return <span className="tchip" title="Você vê os registros em que é o responsável">Meus registros</span>;
+  if (!contexto.gestor && !contexto.subordinados.length) {
+    return <span className="tchip" title="Você vê os registros em que é o responsável">Meus registros</span>;
+  }
   return (
     <div className="go-escopo" role="group" aria-label="Registros exibidos">
       <button type="button" className={`fbtn${escopo === 'todos' ? ' on' : ''}`} aria-pressed={escopo === 'todos'} onClick={() => setEscopo('todos')}>

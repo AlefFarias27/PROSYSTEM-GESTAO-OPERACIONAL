@@ -29,10 +29,13 @@ ISO-8601 UTC.
   Cadastros) na Central de Acesso, ou administrador (o perfil «Gestor» de fábrica já tem isso). Nada fixo no
   código: liberar a tela com «editar» para a pessoa a torna gestora — vale para **todo** o módulo (balancete,
   cadastros legados e Planejamento de Atividades), não só para o que a tela de Cadastros edita diretamente.
-- O gestor vê todos os registros e alterna `escopo=todos|meus`; os demais veem **só os registros em que são o
-  responsável (ou, nas ocorrências, também o revisor)** — o `escopo` é ignorado. Pedir um registro de outra
-  pessoa sem ser gestor → `404`. No balancete, quem não é gestor vê só as contas de que é responsável no mês (e
-  as contas de cima delas).
+- O gestor vê todos os registros e alterna `escopo=todos|meus`. Os demais veem, por padrão, só os registros em
+  que são o responsável (ou, nas ocorrências, também o revisor) — mas quem tem **subordinado** na hierarquia de
+  Setores (ver seção própria abaixo) também alterna `escopo`: `todos` passa a significar "eu + meus
+  subordinados, diretos ou indiretos, na hierarquia vigente **hoje**" (nunca a vigente na competência do
+  registro). Sem subordinado nenhum, pedir `escopo=todos` é devolvido como `meus` (não tem o que alternar).
+  Pedir um registro de uma pessoa fora da própria visão → `404`. No balancete, quem não é gestor vê só as contas
+  de que é (ou cujo responsável está na sua cascata) no mês, e as contas de cima delas.
 - Situação e prazo (vencido, a vencer…) do balancete e dos cadastros legados são calculados no navegador sobre o
   que a API devolveu (`frontend/src/modules/gestao/core/situacao.ts` e `core/balancete.ts`); no Planejamento de
   Atividades, atraso **nunca é status gravado** — é condição calculada em toda leitura (`atrasada` no payload da
@@ -44,14 +47,21 @@ Rotas sob `/api/gestao/balancete` (`backend/app/services/gestao_balancete_servic
 
 | Rota | Parâmetros / corpo | `data` |
 |---|---|---|
-| `GET /` | `empresa`, `competencia`, `escopo=todos\|meus` | `Balancete`: `contas[]` (árvore em ordem de código), `diaUtilGeral`, `prazoGeral`, `calendario`, `escopo` |
-| `PUT /situacao` | `empresa`, `competencia`, `conta`, `situacao` (`ok`, `andamento`, `na`, `pendente_terceiros` ou `''` = volta a pendente), `obs?` (obrigatório em `pendente_terceiros`: motivo da pendência) | a conta atualizada |
-| `GET /resumo` | `competencia`, `escopo` | por empresa e responsável: `total`, `concluidas` (OK + não se aplica), `andamento`, `pendentes`, `atrasadas`, `proximoPrazo`; `prazoGeral`; `aviso` |
+| `GET /` | `empresa`, `competencia`, `escopo=todos\|meus` | `Balancete`: `contas[]` (árvore em ordem de código, cada conta com `totalComentarios`), `diaUtilGeral`, `prazoGeral`, `calendario`, `escopo`, `gerada` |
+| `PUT /situacao` | `empresa`, `competencia`, `conta`, `situacao` (`ok`, `andamento`, `na`, `pendente_terceiros` ou `''` = volta a pendente) | a conta atualizada |
+| `GET /comentarios` | `empresa`, `competencia`, `conta` | `Comentario[]` da conta no mês, em ordem cronológica |
+| `POST /comentarios` | `empresa`, `competencia`, `conta`, `texto`, `respostaA?` (id de outro comentário da mesma conta/mês) | o comentário criado |
+| `PUT /comentarios/{id}` | `texto` | o comentário (só o autor edita, `403` senão) |
+| `DELETE /comentarios/{id}` | — | — (autor ou gestor, `403` senão) |
+| `GET /resumo` | `competencia`, `escopo` | por empresa e responsável: `total`, `concluidas` (OK + não se aplica), `andamento`, `pendentes` (sem marca), `pendentesTerceiros`, `atrasadas`, `proximoPrazo`; `prazoGeral`; `aviso`; `gerada` |
 | `GET /regras` | — | `prazos[]`, `responsaveis[]` (com vigência) e `calendarios[]` (Utilitários › Calendário) |
 | `PUT /prazos` | `conta` (`''` = geral), `competencia` (vale a partir de), `diaUtil` (1 a 22; `null` numa conta = seguir a regra de cima), `calendario?` (só no geral; `''` = o que cobre o mês) | a regra |
 | `DELETE /prazos/{id}` | — | — |
 | `PUT /responsaveis` | `empresa` (`''` = todas), `conta` (`''` = geral), `competencia`, `responsavel` (`''` = seguir a regra de cima) | a regra |
 | `DELETE /responsaveis/{id}` | — | — |
+| `DELETE /regras/{competencia}` | — | `{prazosRemovidos, responsaveisRemovidos}` — apaga de uma vez todos os prazos e responsáveis cadastrados exatamente nesta competência (não mexe nas situações já marcadas nem em outros meses) |
+| `POST /competencias/{competencia}/ocultar` | — | — marca a competência como "não gerada": `GET /` e `GET /resumo` passam a devolver `contas`/`empresas` vazios e `gerada: false` (a árvore do Focco continua existindo; não apaga prazos, responsáveis nem situações já marcadas) |
+| `POST /competencias/{competencia}/gerar` | — | — desfaz `ocultar`: tudo volta a aparecer, nada foi perdido enquanto esteve oculta |
 
 - **Árvore**: as contas analíticas (nível 5) **ativas** cadastradas na empresa no Focco e as sintéticas de cima
   delas (os códigos de cima são prefixos da analítica). Só a analítica traz prazo, responsável e situação; os
@@ -60,9 +70,15 @@ Rotas sob `/api/gestao/balancete` (`backend/app/services/gestao_balancete_servic
 - **Situação** por empresa, competência e conta analítica: `ok`, `andamento`, `na`, `pendente_terceiros`; sem
   marca = pendente. O grupo fica **OK sozinho** quando todas as contas de baixo estão OK ou não se aplica.
   Marca o **responsável pela conta no mês ou o gestor** (`403` para os demais); conta sintética, inativa ou fora
-  do plano da empresa → `422`. `marcadoPor`/`marcadoEm` = quem marcou e quando. Em `pendente_terceiros`, `obs` é
-  o motivo da pendência (obrigatório, `422` se vazio) e `pendenciaResolvidaEm` grava quando a conta saiu dessa
-  situação para qualquer outra (nulo enquanto pendente ou se nunca esteve).
+  do plano da empresa → `422`. `marcadoPor`/`marcadoEm` = quem marcou e quando. Marcar `pendente_terceiros`
+  exige pelo menos um **comentário** já existente para a conta no mês (o motivo da pendência, `422` se não
+  houver nenhum); `pendenciaResolvidaEm` grava quando a conta saiu dessa situação para qualquer outra (nulo
+  enquanto pendente ou se nunca esteve).
+- **Comentários**: valem para **qualquer conta em qualquer situação** (não só `pendente_terceiros`) — histórico
+  livre de quem comentou o quê e quando (`GestaoComentario`, compartilhado com Atividades e Ocorrências — ver
+  essas seções). Lista sempre em ordem cronológica, nunca aninhada; `respostaA` é o id de outro comentário da
+  mesma conta/mês quando é uma resposta (o front mostra "em resposta a fulano"). Editar é só de quem escreveu;
+  excluir é de quem escreveu ou do gestor.
 - **Prazo** = o Nº **dia útil do mês seguinte** à competência: segunda a sexta fora dos dias não úteis do
   calendário (o escolhido no prazo geral; sem escolha, o primeiro cuja vigência cobre o mês). Pedido além do
   último dia útil, fica no último. Vale a regra da conta mais específica (o código mais longo que é prefixo da
@@ -134,7 +150,10 @@ Rotas sob `/api/gestao/atividades-modelo` (`backend/app/services/gestao_catalogo
 `regraInterna` (obrigatória), `regraLegal` (opcional — pode ser explicitamente "nenhum", diferente de não
 informar), `deslocamentoMesLegal`/`deslocamentoMesInterno` (0 a 11: em qual mês relativo à competência o prazo
 cai), `calendarioInternoId`/`calendarioLegalId`, `responsavelPadrao`/`revisorPadrao`, `revisaoObrigatoria`,
-`evidenciaObrigatoria`, `referenciaNormativa` (lista editável), `vinculoModuloLegado` (`''`, `balancete`,
+`evidenciaObrigatoria`, `porEstabelecimento` (gera uma ocorrência por estabelecimento cadastrado da empresa —
+`gestao_empresa_estabelecimentos` — em vez de uma por empresa; empresa sem nenhum estabelecimento cadastrado
+simplesmente não gera nada para este modelo; ex.: SPED ICMS/IPI, um recibo por filial), `referenciaNormativa`
+(lista editável), `vinculoModuloLegado` (`''`, `balancete`,
 `certificado`, `atividade_fiscal`, `processo_tramita`, `intimacao`), `vigenciaInicio`/`vigenciaFim`, `ativo`,
 `checklist[]` (texto + obrigatório, template que toda ocorrência liberada herda), `dependencias[]` (ids de outro
 modelo — predecessora recorrente; `422` se criar ciclo).
@@ -207,6 +226,8 @@ submissão; `versao-complementar` registra uma mudança material pós-aprovaçã
 | `POST /{competencia}/devolver` | `motivo?` | `aguardando_aprovacao` → `em_ajuste` |
 | `POST /{competencia}/liberar` | — | `aprovado` → `liberado` (cria as ocorrências) |
 | `POST /{competencia}/versao-complementar` | `motivo` | registra nova versão, mantém a situação |
+| `POST /{competencia}/gerar-complementar` | `empresa?`, `modeloIds?` | cria só o que falta (ver abaixo); qualquer situação, inclusive `liberado` |
+| `DELETE /{competencia}` | — | apaga a competência inteira (ver abaixo) |
 
 - **Geração da prévia**: para cada empresa ativa e cada atividade aplicável a ela (catálogo → perfil → exceção),
   calcula a competência de referência cujo prazo interno efetivo cai no mês planejado — recorrências
@@ -226,6 +247,19 @@ submissão; `versao-complementar` registra uma mudança material pós-aprovaçã
   mapeamento cadastrado para a empresa (ver **Vínculo com o legado**) — sem isso a ocorrência nunca seria
   sincronizada.
 - Cada transição de estado grava uma nova versão sequencial (histórico completo, não só de mudança de escopo).
+- **Gerar ocorrências complementares**: para destravar uma combinação modelo×empresa vinculada (ou uma mudança
+  de catálogo) depois que o mês já saiu de `em_elaboracao`/`em_ajuste` — `gerar`/`regerar` fica bloqueada nesse
+  caso. Filtro opcional por `empresa` e/ou `modeloIds` (vazio = todas). Regra de segurança (nunca perde trabalho
+  real): item/ocorrência que ainda não existe → cria; ocorrência **pendente** → atualiza no lugar (mesmo id,
+  prazo/responsável recalculados, evidências e checklist preservados); qualquer outra situação (em andamento,
+  concluída, não aplicável, cancelada, pendente de liberação) ou item com `ajusteManual: true` **nunca é
+  tocado**. Já estando `liberado`,
+  cria a ocorrência na hora (mesma checagem de vínculo com o legado da liberação); nos demais estados só cria o
+  item da prévia.
+- **Apagar competência**: remove de uma vez os itens da prévia e as ocorrências liberadas do mês inteiro (todas
+  as empresas) — mesma régua de segurança do `gerar-complementar`: **bloqueia** (`422`) se qualquer ocorrência
+  tiver saído de `pendente` (trabalho real registrado nunca é perdido). Sem bloqueio, some também o cabeçalho do
+  planejamento — a competência fica livre pra `gerar` do zero.
 
 ### Execução de ocorrências
 
@@ -243,25 +277,35 @@ mensal (nunca antes).
 | `POST /{id}/evidencias` (201) | `descricao`, `referencia?` | anexa evidência (referência textual/link) |
 | `POST /{id}/evidencias/{eid}/anexos` (201) | multipart: `arquivo`, `tipoDocumentoCodigo?` | anexa um arquivo à evidência |
 | `GET /{id}/evidencias/{eid}/anexos/{aid}/arquivo` | — | baixa o arquivo (binário, autenticado — nunca servido como estático) |
-| `POST /{id}/evidencias/{eid}/validar` (201) | `motivoRetificacao?` (query) | roda o motor de validação — ver seção seguinte |
+| `POST /{id}/evidencias/{eid}/validar` (201) | `motivoRetificacao?`, `resultadoIrpj?`, `resultadoCsll?` (query, `""`\|`"lucro"`\|`"prejuizo"`) | roda o motor de validação — ver seção seguinte |
 | `GET /{id}/evidencias/{eid}/validacoes` | — | histórico de execuções de validação |
-| `POST /{id}/evidencias/{eid}/validacoes/{vid}/liberar` | `motivo` | gestor libera uma validação reprovada |
+| `POST /{id}/evidencias/{eid}/validacoes/{vid}/liberar` | `motivo` | gestor aprova uma validação reprovada (conclui de fato, `concluidaComRessalva=true`) |
+| `POST /{id}/evidencias/{eid}/validacoes/{vid}/recusar` | `motivo` | gestor recusa (volta para `pendente`) |
 | `POST /{id}/revisao` | `aceita`, `observacao?` | revisor aceita ou recusa |
 | `PUT /{id}/dependencias` | `predecessoraOcorrenciaId`, `obrigatoria` | adiciona/atualiza uma dependência (só gestor) |
 | `DELETE /{id}/dependencias/{did}` | — | remove uma dependência (só gestor) |
+| `GET /{id}/comentarios` | — | `Comentario[]` da ocorrência, em ordem cronológica (mesmo modelo do balancete — ver acima) |
+| `POST /{id}/comentarios` (201) | `texto`, `respostaA?` | o comentário criado |
+| `PUT /{id}/comentarios/{cid}` | `texto` | o comentário (só o autor edita) |
+| `DELETE /{id}/comentarios/{cid}` | — | — (autor ou gestor) |
 
-- **Situação**: `pendente`, `em_andamento`, `aguardando_cliente`, `aguardando_setor`, `em_revisao`, `devolvida`,
-  `concluida`, `nao_aplicavel`, `cancelada`. **Atraso não é status** — é a condição `atrasada` calculada em toda
-  leitura (`prazo_interno_efetivo` já passou e a ocorrência ainda não está num dos três estados finais).
+- **Situação**: `pendente`, `em_andamento`, `aguardando_setor`,
+  `pendente_liberacao`, `concluida`, `nao_aplicavel`, `cancelada`. `pendente_liberacao` só é atingida
+  automaticamente (ver guarda de validação abaixo) — não é uma opção de transição manual. **Atraso não é
+  status** — é a condição `atrasada` calculada em toda leitura (`prazo_interno_efetivo` já passou e a
+  ocorrência ainda não está num dos três estados finais).
 - Mudar status/checklist/evidência/validação é do **responsável ou do gestor**; aceitar/recusar revisão é do
   **revisor designado ou do gestor** (`403` para os demais, e sem revisor designado, `422`); configurar
   dependências entre ocorrências é **só do gestor**.
 - **Conclusão bloqueada** (`422`, lista todos os bloqueios encontrados) por qualquer uma destas guardas, na
   ordem em que fazem sentido para quem executa: dependência obrigatória ainda não concluída → item obrigatório
   do checklist pendente → evidência obrigatória ausente (`evidenciaObrigatoria` do modelo, e precisa de ao menos
-  uma evidência, não necessariamente com anexo) → revisão obrigatória sem aceite → **atividade com regras de
-  validação ativas sem nenhuma execução rodada, ou cuja última execução está `reprovado` e não foi liberada por
-  um gestor** (ver próxima seção). Reabrir uma ocorrência concluída limpa `concluidaEm`/`concluidaPor`.
+  uma evidência, não necessariamente com anexo) → revisão obrigatória sem aceite → atividade com regras de
+  validação ativas sem nenhuma execução rodada. Reabrir uma ocorrência concluída limpa `concluidaEm`/`concluidaPor`.
+- **Última validação `reprovado` e não liberada NÃO bloqueia** — tentar concluir manda a ocorrência para
+  `pendente_liberacao` em vez de travar (quem pediu já fica gravado em `concluidaPor`). Dali, o gestor decide
+  pelas rotas de liberar/recusar (ver próxima seção): aprovar conclui de fato (`concluidaComRessalva=true` daí
+  em diante); recusar devolve para `pendente` e grava o motivo em `observacao`.
 - **Ocorrência vinculada ao legado não pode ser concluída por aqui** (`422`) — a conclusão de verdade acontece
   na tela legada (balancete/atividade fiscal/processo/intimação), que sincroniza esta ocorrência automaticamente
   (ver **Vínculo com o legado**); permitir concluir nos dois lugares reabriria risco de ciclo.
@@ -371,8 +415,10 @@ nunca acessam o banco diretamente):
 | `campo_em_tabela` | um código (ou cada item de uma lista) está cadastrado em `gestao_mit_codigos` — não mapeado vira **alerta**, nunca presumido |
 | `campo_igual_cadastro` | o código informado (traduzido via `gestao_mit_codigos`) bate com o regime tributário cadastrado da empresa |
 | `dentro_do_prazo` | a data de encerramento está dentro do dia-limite cadastrado em `gestao_mit_prazos` para a competência |
+| `dentro_do_prazo_ocorrencia` | uma data extraída (ex. protocolo de transmissão) está dentro do prazo interno já calculado desta própria ocorrência — genérico, qualquer atividade (diferente de `dentro_do_prazo`, específico do MIT) |
+| `periodo_bate_competencia` | uma data extraída (dia/mês/ano) cai no mês esperado para a competência da ocorrência, com `deslocamentoMeses` opcional (documento entregue N meses após o período que apura) |
+| `referencia_bate_competencia` | uma referência "MM/AAAA" extraída é o mês cadastrado como competência da ocorrência — mesma ideia de `periodo_bate_competencia`, formato "MM/AAAA" em vez de data completa |
 | `comparacao_historica` | o valor de um campo é o mesmo usado em execuções de outros meses do mesmo ano (mesma atividade/empresa) |
-| `cruzamento_fechamento` | a soma de um valor bate com o saldo da conta mapeada em `gestao_mit_conta_tributo` — **hoje sempre `nao_verificado`**: o sistema não tem nenhuma fonte de saldo contábil real por conta (o balancete só guarda a situação do workflow, nunca o valor), só o mapeamento conta×tributo |
 | `hash_duplicado` | o arquivo anexado (por hash sha256) já foi usado noutra empresa/competência |
 | `manual_necessario` | sempre `nao_verificado` com uma mensagem — fallback explícito para o que o sistema não tem como cruzar (ex. EFD-Contribuições, LALUR/LACS: nenhuma integração lê essas fontes hoje) |
 | `sem_movimento_informativo` | ausência de movimento e de `formaTributacao` no mês é, ela mesma, uma informação válida (não falha) |
@@ -380,7 +426,16 @@ nunca acessam o banco diretamente):
 | `subcampo_igual_a_campo` | todo item de uma lista tem um sub-campo igual a um campo de referência (ex. período de cada débito = período da apuração) |
 | `zerado_em_mes_exige_justificativa` | num mês/regime configurado, um grupo de códigos não pode somar zero sem justificativa |
 | `versao_menor_bloqueia` | numa retificação (versão > 1), o total não pode ser igual, menor ou zerado em relação à versão anterior sem aprovação do gestor |
-| `exigir_motivo_retificacao` | toda retificação (versão > 1) precisa do `motivoRetificacao` informado ao rodar a validação |
+| `exigir_motivo_retificacao` | uma retificação de verdade (a ocorrência já foi concluída alguma vez antes — validar de novo ainda pendente, mesmo repetidas vezes, não conta) precisa do `motivoRetificacao` informado ao rodar a validação |
+| `cnpj_bate_cadastro` | o CNPJ extraído (raiz, 8 primeiros dígitos) é o da empresa cadastrada nesta ocorrência — pega o caso de anexar o documento de outra empresa |
+| `cnpj_completo_bate_estabelecimento` | o CNPJ completo extraído (com sufixo de filial) é o cadastrado para o estabelecimento da regra (`parametros.apelido`, ver `gestao_empresa_estabelecimentos`; se omitido, usa o estabelecimento da própria ocorrência — modelo `porEstabelecimento`) — pega o caso de anexar o recibo de outro estabelecimento da mesma empresa |
+| `inscricao_bate_cadastro` | a inscrição estadual extraída é a cadastrada da empresa para a UF da regra (`parametros.uf`), a vigente na competência (`gestao_empresa_inscricoes` tem histórico por vigência, igual a parametrização tributária) |
+| `apuracao_icms_bate_focco` / `apuracao_ipi_bate_focco` | os 4 valores do quadro de apuração do recibo (débito, crédito, a recolher, saldo credor) batem com o cálculo feito a partir do Focco (`focco_service.apuracao_icms_mensal`/`apuracao_ipi_mensal`) para o estabelecimento da regra (`parametros.apelido`, mesma regra de fallback acima) e competência — sem dado do Focco disponível vira `nao_verificado`, nunca presume |
+| `sem_movimento_coerente` | a flag "sem movimento" do documento é coerente com a presença de débito em qualquer tributo (`parametros.listas`) — declarado sem movimento com débito apurado vira **erro**, declarado com movimento sem nenhum débito vira **alerta** |
+| `codigo_receita_bate_parametrizacao` | checagem secundária do MIT: o código de receita declarado nos débitos de um tributo (`parametros.tributo`) bate com o esperado pela parametrização tributária vigente da empresa (`gestao_empresa_parametrizacao_tributaria` × `gestao_codigos_receita`, regime × enquadramento × momento de apuração — dezembro decide ajuste anual) — exceção cadastrada da empresa tem prioridade; sem parametrização/catálogo nunca falha sozinha, vira `nao_verificado`/`alerta` |
+| `faturamento_bate_enquadramento` | o enquadramento no Lucro Real (parametrização tributária) é coerente com a receita bruta do ano-calendário **anterior** lida do Focco (`focco_service.faturamento_anual`, mesma métrica do relatório Focco "Faturamento") frente ao limite do Presumido (Lei 9.718/98 art. 14, hoje R$ 78 milhões/ano, `parametros.limitePresumido` sobrescreve) — acima do limite sem estar em Lucro Real/obrigatório vira **erro**; abaixo do limite com enquadramento obrigatório vira **alerta** (confirme se é opção); Focco indisponível vira `nao_verificado` |
+| `debito_bate_apuracao_pis_cofins` | o débito de PIS/COFINS declarado no documento (`parametros.tributo`, mais `parametros.listaRef` — soma de lista, caso do MIT — ou `parametros.ref` — valor único já extraído — ou `parametros.refs` — lista de valores únicos somados, caso do recibo do SPED Contribuições: ele sempre traz as seções "regime não-cumulativo" e "regime cumulativo", só uma vem preenchida, então o campo é extraído das duas e a regra soma — sem precisar saber de antemão qual regime a empresa usa) é coerente com o valor a recolher apurado no Focco pro mês (`focco_service.apuracao_pis_cofins_mensal`, réplica do relatório oficial "Apuração PIS/COFINS") — há recolher sem débito declarado vira **erro**; o valor também é comparado (`parametros.tolerancia`, padrão R$ 3), mas só como **alerta** — a apuração do Focco não cobre ajuste feito só dentro do SPED Contribuições; Focco indisponível vira `nao_verificado` |
+| `resultado_periodo_coerente` | o resultado do período (lucro/prejuízo) de IRPJ ou CSLL (`parametros.tributo`), informado manualmente ao rodar a validação (não há apuração mensal/trimestral de Lucro Real automatizável no Focco — só a ECF, anual e fechada bem depois) é coerente com a presença de débito do tributo no documento (`parametros.listaRef`) — prejuízo com débito declarado vira **erro**; lucro sem débito vira **alerta**; não informado vira `nao_verificado` |
 
 - **Nunca presume OK**: campo ausente, documento não anexado, ou configuração sem dado de comparação (ex. sem
   mapeamento de conta) sempre vira `nao_verificado`, nunca `ok`.
@@ -402,23 +457,26 @@ modelo, gravando uma `ValidacaoExecucao` com um `ValidacaoItem` por regra.
   `aprovado_ressalva`, por desenho.
 - `GET .../validacoes` lista o histórico (mais recente primeiro, `versao` sequencial por evidência).
 - `POST .../validacoes/{vid}/liberar` — **só o gestor**, com `motivo` obrigatório — grava `liberadoPor`/
-  `liberadoMotivo`/`liberadoEm` numa execução reprovada, destravando a conclusão da ocorrência sem precisar
-  rodar a validação de novo.
+  `liberadoMotivo`/`liberadoEm` numa execução reprovada e, se a ocorrência estiver `pendente_liberacao` (ou
+  seja, alguém já tinha tentado concluir), conclui de fato ali mesmo.
+- `POST .../validacoes/{vid}/recusar` — **só o gestor**, com `motivo` obrigatório — não libera; se a ocorrência
+  estiver `pendente_liberacao`, devolve para `pendente` e grava o motivo em `observacao`.
 - Rodar a validação sem nenhuma regra ativa cadastrada para o modelo → `422`.
 
 ### MIT — primeira configuração do motor
 
-Semeado pela migration `0015_mit_seed.py`: a atividade-modelo "MIT — Módulo de Inclusão de Tributos", 2 tipos de
-documento (`mit_xml` — XML exportado `ApuracaoDebitosDctf`; `mit_pdf` — PDF da aba "Encerramento") com os campos
-a extrair, e um conjunto de regras (códigos internos A1..F2 — numeração própria deste motor, não necessariamente
-a de qualquer especificação de origem) cobrindo identificação cruzada XML×PDF, somas, código×cadastro, prazo,
-histórico do ano e retificação. Três cadastros de apoio, editáveis em Utilitários › Gestão Operacional › Motor
-de validação (`/api/gestao/mit/...`, rotas em tela própria):
+Semeado pela migration `0015_mit_seed.py` e evoluído depois (`mit_xml` passou a guardar o JSON real exportado
+do MIT, não XML — nome do código mantido por compatibilidade): a atividade-modelo "MIT — Módulo de Inclusão de
+Tributos", 2 tipos de documento (`mit_xml` — JSON do MIT; `mit_pdf` — PDF da aba "Encerramento") com os campos a
+extrair, e um conjunto de regras (códigos internos A1..J2 — numeração própria deste motor, não necessariamente
+a de qualquer especificação de origem) cobrindo identificação cruzada JSON×PDF, prazo, faturamento×enquadramento,
+coerência de regime/movimento/resultado do período, código de receita e apuração de PIS/COFINS no Focco. Três
+cadastros de apoio, editáveis em Utilitários › Gestão Operacional › Motor de validação (`/api/gestao/mit/...`,
+rotas em tela própria):
 
 | Rota | Corpo | Uso |
 |---|---|---|
 | `GET /mit/codigos`, `PUT /mit/codigos/{id}` (`id=0`=criar), `DELETE /mit/codigos/{id}` | `campo` (`formaTributacao`\|`crvm`\|`regimePisCofins`\|`qualificacaoPj`\|`codTrib`), `codigo`, `significado`, `regimeRelacionado?`, `ativo` | tradução de código → significado (e, para `formaTributacao`, o regime tributário correspondente, usado por `campo_igual_cadastro`) |
-| `GET /mit/conta-tributo`, `PUT /mit/conta-tributo/{id}`, `DELETE /mit/conta-tributo/{id}` | `empresa` (`''`=geral), `tributo` (`pis`\|`cofins`\|`irpj`\|`csll`\|`ipi`\|`iof`\|`irrf`\|`cpss`\|`ret_unificado`\|`contrib_diversas`), `conta` | mapeamento para `cruzamento_fechamento` (hoje sem efeito prático — falta a fonte de saldo) |
 | `GET /mit/prazos`, `PUT /mit/prazos/{id}`, `DELETE /mit/prazos/{id}` | `competencia`, `diaLimiteInterno?`, `diaLimiteLegal?` | dia-limite do encerramento por competência, usado por `dentro_do_prazo` |
 
 - Códigos já confirmados na instalação: `formaTributacao=1` → "Real Trimestral" (regime "Lucro Real"), `crvm=2`
@@ -426,10 +484,12 @@ de validação (`/api/gestao/mit/...`, rotas em tela própria):
   `codTrib` de PIS/COFINS não-cumulativo (`691201`/`585601`) confirmados a partir de dado real; os demais
   `codTrib` semeados vêm da especificação original sem `regimeRelacionado` preenchido (checagem de coerência
   código×regime, mais profunda que a simples presença na tabela, deliberadamente fora desta primeira versão).
-- Checagens que cruzariam com EFD-Contribuições, LALUR/LACS ou o saldo real do fechamento (categorias E1-E4 da
-  especificação original) ficam **permanentemente `nao_verificado`** — não existe integração nenhuma lendo essas
-  fontes hoje, nem um dado de saldo contábil por conta em lugar nenhum do sistema; são `manual_necessario`
-  deliberadamente, nunca um "OK" adivinhado.
+- EFD-Contribuições (PIS/COFINS) ganhou checagem automatizada (`debito_bate_apuracao_pis_cofins`, regras I1/I2,
+  comparando o débito do MIT com `focco_service.apuracao_pis_cofins_mensal`) e IRPJ/CSLL ganharam uma checagem
+  semi-manual (`resultado_periodo_coerente`, regras J1/J2 — o resultado do período é informado ao rodar a
+  validação, já que não há apuração mensal/trimestral de Lucro Real automatizável no Focco, só a ECF anual) —
+  E1/E2 (antigas, genéricas, "confira manualmente") ficaram inativas. O saldo real do fechamento (E3) e a
+  confirmação do código de `formaTributacao` (E4) continuam `manual_necessario`, sem fonte automatizada.
 
 ## Cadastros legados (certificados, obrigações fiscais, processos, intimações)
 
@@ -441,7 +501,7 @@ prefixo `/atividades-modelo`/`/ocorrencias` do módulo novo.
 
 | Rota | Parâmetros | `data` |
 |---|---|---|
-| `GET /contexto` | — | `usuario` (login), `gestor` (bool), `usuarios[]` (`username`, `nome`: ativos da Central), `empresas[]`, `aviso` |
+| `GET /contexto` | — | `usuario` (login), `gestor` (bool), `usuarios[]` (`username`, `nome`: ativos da Central), `empresas[]`, `aviso`, `setores[]` (`id`, `nome`, `membros[]` — usernames vigentes hoje, p/ filtro "Setor"), `subordinados[]` (usernames abaixo de mim hoje) |
 | `GET /registros` | `escopo=todos\|meus` (padrão `todos`) | `escopo` efetivo, `obrigacoes[]`, `certificados[]`, `atividades[]` (fiscais), `processos[]`, `intimacoes[]` |
 | `GET /atividades/{id}/conclusoes` | — | histórico de conclusões, da mais nova para a mais antiga |
 | `POST /atividades/{id}/concluir` | `obs?` | atividade atualizada |
@@ -449,6 +509,10 @@ prefixo `/atividades-modelo`/`/ocorrencias` do módulo novo.
 | `PUT /processos/{id}/acompanhamento` | `situacao`, `prazo?`, `obs?` | processo |
 | `PUT /intimacoes/{id}/acompanhamento` | `situacao`, `obs?` | intimação |
 | `POST`/`PUT /{id}`/`DELETE /{id}` em `/obrigacoes`, `/certificados`, `/atividades`, `/processos`, `/intimacoes` | ver cada cadastro | o registro |
+| `GET /atividades/{id}/comentarios` | — | `Comentario[]` da atividade, em ordem cronológica (mesmo modelo do balancete — ver acima) |
+| `POST /atividades/{id}/comentarios` (201) | `texto`, `respostaA?` | o comentário criado |
+| `PUT /atividades/{id}/comentarios/{cid}` | `texto` | o comentário (só o autor edita) |
+| `DELETE /atividades/{id}/comentarios/{cid}` | — | — (autor ou gestor) |
 
 - **Concluir** grava a ocorrência (vencimento, quem, quando, observação) e passa o `proximoVencimento` para o
   período seguinte. **Desfazer** apaga a última conclusão e o vencimento dela volta a ser o próximo (`422` se
@@ -463,16 +527,51 @@ prefixo `/atividades-modelo`/`/ocorrencias` do módulo novo.
   primeiro avançado pelo número de conclusões já feitas. Excluir a atividade apaga o histórico de conclusões.
 - Intimação: `prazo` anterior à `ciencia` → `422`. Todo cadastro grava `alteradoPor` (login) e `alteradoEm`.
 
+## Setores (organograma) e responsável pela empresa
+
+Rotas `backend/app/services/gestao_setor_service.py`. Organograma simples (hierarquia de pessoas por setor) que
+**cascateia visibilidade** (ver **Quem vê o quê** acima) e um cadastro à parte de responsável pela empresa
+(pessoa, com vigência).
+
+| Rota | Corpo / parâmetros | `data` |
+|---|---|---|
+| `GET /api/gestao/setores` | — | lista de `Setor` (`id`, `nome`, `ativo`, `membros[]`) |
+| `POST /api/gestao/setores`, `PUT /api/gestao/setores/{id}` | `nome`, `ativo` | o setor (sem `membros` — recarregar a lista pra ver) |
+| `DELETE /api/gestao/setores/{id}` | — | — (remove os vínculos do setor junto, `ondelete=CASCADE`) |
+| `PUT /api/gestao/setores/membros` | `setorId`, `usuario`, `cargo?`, `superior?` (vazio = topo da hierarquia), `vigenciaInicio?`, `vigenciaFim?` | o vínculo (`SetorMembro`) |
+| `DELETE /api/gestao/setores/membros/{id}` | — | — |
+| `GET /api/gestao/empresas/{empresa}/responsaveis` | — | lista de `EmpresaResponsavel` (`id`, `empresa`, `responsavel`, vigência) |
+| `PUT /api/gestao/empresas/{empresa}/responsaveis` | `responsavel`, `vigenciaInicio?`, `vigenciaFim?` | lista atualizada (upsert por `empresa`+`vigenciaInicio`) |
+| `DELETE /api/gestao/empresas/{empresa}/responsaveis/{id}` | — | lista atualizada |
+
+- **Vínculo** (`GestaoSetorMembro`) é `usuario` → `superior`, com vigência — igual ao padrão de
+  `gestao_bal_prazos`/`gestao_bal_responsaveis`: trocar de cargo ou de superior nunca edita a linha, cria uma
+  nova. **Sem** restrição de um vínculo ativo por pessoa: ter dois vínculos vigentes ao mesmo tempo, cada um com
+  um superior diferente, é como se cadastra uma **exceção de subordinação múltipla** — os dois superiores
+  passam a enxergar os registros dessa pessoa. `usuario`/`superior` têm que ser usuários **ativos** da Central
+  de Acesso (`422` senão); uma pessoa não pode ser superior dela mesma (`422`).
+- **Cascata** (`subordinados_de`): busca em largura sobre os vínculos **vigentes hoje** (nunca pela competência
+  do registro sendo olhado), a partir da pessoa, na direção "quem me tem como superior, direta ou
+  indiretamente" — com proteção contra ciclo. `Contexto.subordinados` traz o resultado pra quem está logado; é
+  isso que decide, no front, se a pessoa ganha o alternador `escopo=todos|meus` mesmo sem ser gestora.
+- **Responsável pela empresa** (`GestaoEmpresaResponsavel`) é só cadastro/consulta nesta entrega — **não**
+  preenche sozinho o campo `responsavel` de um registro novo, nem entra na cascata de visibilidade. Resolve pela
+  linha de `vigenciaInicio` mais recente que já começou (`vigenciaFim` é só informativo, não entra na
+  resolução) — `UniqueConstraint(empresa, vigenciaInicio)`.
+- Fora do escopo desta entrega: catálogo de "Cargo" (hoje é texto livre por vínculo) e organograma visual
+  (caixas e linhas) — a tela de cadastro é tabela simples.
+
 ## Permissões (Central de Acesso)
 
 Telas (`backend/app/services/acesso_telas.py`, `TELAS`): `gestao` (Visão geral), `gestao/contabeis` (Fechamento
 contábil), `gestao/certificados`, `gestao/fiscais` (Obrigações fiscais — cadastro legado), `gestao/tramita`,
 `gestao/intimacoes`, `gestao/ocorrencias` (Atividades e ocorrências — Planejamento de Atividades) — grupo
 «Gestão Operacional»; em Utilitários: `utilitarios/gestao/cadastros`, `utilitarios/gestao/calendario`,
-`utilitarios/gestao/catalogo`, `utilitarios/gestao/perfis`, `utilitarios/gestao/validacoes` (motor de
-validação/MIT), `utilitarios/gestao/vinculos` (vínculo com o legado — sem tela de front ainda), e
-`gestao/planejamento` (Planejamento mensal De Acordo — id de tela mantido por compatibilidade, embora a página
-tenha virado uma aba de Utilitários); e `acesso` (Central de Acesso, grupo «Administração»).
+`utilitarios/gestao/catalogo`, `utilitarios/gestao/perfis`, `utilitarios/gestao/vinculos` (vínculo com o
+legado — removido do menu, sem nenhum modelo usando hoje; rota e tela continuam existindo), `gestao/planejamento`
+(Planejamento mensal De Acordo — id de tela mantido por compatibilidade, embora a página tenha virado uma aba de
+Utilitários) e `utilitarios/gestao/setores` (Setores — organograma); e `acesso` (Central de Acesso, grupo
+«Administração»).
 
 Regras (`ROTAS`, uma entrada por rota, nunca por tela — rota sem regra é negada e `test_acesso_api.py` falha):
 
@@ -482,6 +581,10 @@ Regras (`ROTAS`, uma entrada por rota, nunca por tela — rota sem regra é nega
   contábil (e ser o responsável pela conta no mês ou o gestor).
 - Concluir/desfazer atividade legada: **editar** Obrigações fiscais; acompanhamento de processo/intimação:
   **editar** a tela correspondente (e o registro precisa estar na visão da pessoa).
+- Comentários (balancete, atividade legada, ocorrência): mesma regra de **ver**/**editar** do registro comentado
+  (Fechamento contábil, Obrigações fiscais, Atividades e ocorrências); além da tela, o registro precisa estar na
+  visão da pessoa (senão `404`), e editar/excluir um comentário específico é só de quem escreveu (excluir também
+  pelo gestor, `403` senão).
 - Regras do balancete e todos os cadastros legados (`obrigacoes`, `certificados`, `atividades`, `processos`,
   `intimacoes`): a tela de Cadastros (**ver** para ler, **editar** para gravar e excluir).
 - Calendário: **ver** o Calendário ou os Cadastros para ler; **editar** o Calendário para gravar.
@@ -489,8 +592,8 @@ Regras (`ROTAS`, uma entrada por rota, nunca por tela — rota sem regra é nega
   modelo): **ver**/**editar** o Catálogo **ou** Perfis — as duas telas compartilham a mesma permissão (se
   referenciam o tempo todo; separar deixaria o cadastro inconsistente). Cadastro de empresa em si (criar/
   editar/excluir) é da tela de Cadastros.
-- Cadastros de apoio do MIT (`mit/codigos`, `mit/conta-tributo`, `mit/prazos`): tela própria "Motor de
-  validação (MIT)".
+- Cadastros de apoio do MIT (`mit/codigos`, `mit/prazos`): mesma tela do Catálogo (cadastro movido para
+  dentro de "Documentos e validação" do modelo MIT; não é mais uma tela própria de Utilitários).
 - Valores de lista (`listas/{categoria}`): `orgao` pela tela de Cadastros; `departamento`/`referencia_normativa`
   pelo Catálogo/Perfis.
 - Planejamento mensal (gerar, ler, ajustar item, submeter, aprovar, devolver, liberar, versão complementar):
@@ -500,6 +603,9 @@ Regras (`ROTAS`, uma entrada por rota, nunca por tela — rota sem regra é nega
 - Vínculo com o legado (mapeamento e reconciliar): tela própria "Vínculo com o legado", **ver** para ler,
   **editar** para gravar/reconciliar.
 - Indicadores: reaproveita a tela "gestao" (Visão geral) — sem tela nova.
+- Setores e responsável pela empresa: tela própria "Setores", **ver** para ler, **editar** para gravar/excluir
+  (setor, vínculo e responsável da empresa — as três rotas de responsável ficam no mesmo router de Cadastros,
+  mas a regra de acesso é a de Cadastros, não a de Setores).
 
 ## Telas
 
@@ -513,7 +619,6 @@ Regras (`ROTAS`, uma entrada por rota, nunca por tela — rota sem regra é nega
 | `/gestao/ocorrencias` | Planejamento de Atividades — execução: lista de ocorrências (minhas/todas), detalhe com checklist, evidências/anexos, motor de validação (quando a atividade tem regras configuradas) e histórico, mudança de status, revisão |
 | `/utilitarios/gestao/cadastros` | Empresas (só leitura, do Focco); Fechamento do balancete (prazo geral e, na árvore, prazo e responsável por conta ou grupo, a partir de uma competência); obrigações, certificados, atividades fiscais, processos e intimações (cadastro legado) |
 | `/utilitarios/gestao/calendario` | Calendários de dias não úteis: feriados por ano, incluir e tirar dia, novo calendário (opcionalmente copiando outro) |
-| `/utilitarios/gestao/catalogo` | Catálogo de atividades: cadastro da atividade-modelo (periodicidade, regra de prazo, checklist, dependências, vínculo com o legado), pré-visualização de prazo por empresa/competência, e — por atividade — "Documentos e validação" (tipos de documento com seus campos a extrair, e as regras de validação do motor) |
+| `/utilitarios/gestao/catalogo` | Catálogo de atividades: cadastro da atividade-modelo (periodicidade, regra de prazo, checklist, dependências, vínculo com o legado), pré-visualização de prazo por empresa/competência, e — por atividade — "Documentos e validação" (tipos de documento com seus campos a extrair, e as regras de validação do motor; no modelo MIT, mais duas abas: "Códigos MIT" e "Prazos do MIT", cadastro de apoio que muda com o uso) |
 | `/utilitarios/gestao/perfis` | Perfis de empresa (ex. Simples Nacional): atividades aplicáveis e suas sobrescritas por perfil |
-| `/utilitarios/gestao/validacoes` | Motor de validação (MIT): códigos confirmados (formaTributacao, crvm, regimePisCofins, qualificacaoPj, codTrib), conta × tributo (cruzamento com o balancete) e prazos do MIT por competência |
 | `/utilitarios/gestao/planejamento` | Planejamento mensal (De Acordo): gerar/ver a prévia do mês, ajustar item pontualmente, submeter, aprovar/devolver em lote, liberar (cria as ocorrências) |

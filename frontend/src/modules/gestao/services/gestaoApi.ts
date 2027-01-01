@@ -1,9 +1,10 @@
 /** Chamadas à API da Gestão Operacional (`/api/gestao/...`), conforme `docs/gestao-api.md`. */
 import api, { mensagemErro } from '../../../services/api';
 import type {
-  Atividade, AtividadeIn, Balancete, Calendario, CalendarioIn, Certificado, CertificadoIn, Conclusao, ContaBalancete, Contexto, EmpresaGestao,
-  EmpresaIn, Escopo, Intimacao, DiaNaoUtilIn, IntimacaoIn, MarcaBalanceteIn, Obrigacao, ObrigacaoIn, PrazoBalancete, PrazoBalanceteIn, Processo,
-  ProcessoIn, Registros, RegrasBalancete, ResponsavelBalancete, ResponsavelBalanceteIn, ResumoBalancete, SituacaoIntimacao, SituacaoProcesso,
+  Atividade, AtividadeIn, Balancete, Calendario, CalendarioIn, Certificado, CertificadoIn, Comentario, Conclusao, ContaBalancete,
+  Contexto, EmpresaGestao, EmpresaIn, Escopo, Intimacao, DiaNaoUtilIn, IntimacaoIn, MarcaBalanceteIn, Obrigacao, ObrigacaoIn,
+  PrazoBalancete, PrazoBalanceteIn, Processo, ProcessoIn, Registros, RegrasBalancete, RegrasExclusaoResultado, ResponsavelBalancete,
+  ResponsavelBalanceteIn, ResumoBalancete, SituacaoIntimacao, SituacaoProcesso,
 } from '../core/tipos';
 
 export { mensagemErro };
@@ -67,6 +68,26 @@ export const gestaoApi = {
   excluirPrazoBalancete: (id: number) => desembrulhar<null>(api.delete(`${BAL}/prazos/${id}`)),
   gravarResponsavelBalancete: (b: ResponsavelBalanceteIn) => desembrulhar<ResponsavelBalancete>(api.put(`${BAL}/responsaveis`, b)),
   excluirResponsavelBalancete: (id: number) => desembrulhar<null>(api.delete(`${BAL}/responsaveis/${id}`)),
+  excluirRegrasCompetenciaBalancete: (competencia: string) =>
+    desembrulhar<RegrasExclusaoResultado>(api.delete(`${BAL}/regras/${competencia}`)),
+  ocultarCompetenciaBalancete: (competencia: string) => desembrulhar<null>(api.post(`${BAL}/competencias/${competencia}/ocultar`)),
+  gerarCompetenciaBalancete: (competencia: string) => desembrulhar<null>(api.post(`${BAL}/competencias/${competencia}/gerar`)),
+
+  // Comentários (balancete por conta/mês; atividade e ocorrência por id) — ver core/tipos.ts#Comentario
+  comentariosBalancete: (empresa: string, competencia: string, conta: string) =>
+    desembrulhar<Comentario[]>(api.get(`${BAL}/comentarios`, { params: { empresa, competencia, conta } })),
+  criarComentarioBalancete: (empresa: string, competencia: string, conta: string, texto: string, respostaA?: number | null) =>
+    desembrulhar<Comentario>(api.post(`${BAL}/comentarios`, { empresa, competencia, conta, texto, respostaA })),
+  editarComentarioBalancete: (id: number, texto: string) => desembrulhar<Comentario>(api.put(`${BAL}/comentarios/${id}`, { texto })),
+  excluirComentarioBalancete: (id: number) => desembrulhar<null>(api.delete(`${BAL}/comentarios/${id}`)),
+
+  // Atividade — ocorrências usam `ocorrenciasApi` em services/catalogoApi.ts (já importa daqui)
+  comentariosAtividade: (id: number) => desembrulhar<Comentario[]>(api.get(`${B}/atividades/${id}/comentarios`)),
+  criarComentarioAtividade: (id: number, texto: string, respostaA?: number | null) =>
+    desembrulhar<Comentario>(api.post(`${B}/atividades/${id}/comentarios`, { texto, respostaA })),
+  editarComentarioAtividade: (id: number, cid: number, texto: string) =>
+    desembrulhar<Comentario>(api.put(`${B}/atividades/${id}/comentarios/${cid}`, { texto })),
+  excluirComentarioAtividade: (id: number, cid: number) => desembrulhar<null>(api.delete(`${B}/atividades/${id}/comentarios/${cid}`)),
 
   // Calendário de dias não úteis (todas as gravações devolvem a lista atualizada)
   calendarios: () => desembrulhar<Calendario[]>(api.get(CAL)),

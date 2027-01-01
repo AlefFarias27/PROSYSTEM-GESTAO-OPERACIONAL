@@ -1,4 +1,5 @@
 /** Tipos da Gestão Operacional — espelham `backend/app/schemas_gestao.py` (contrato em `docs/gestao-api.md`). */
+import type { SetorParaFiltro } from './tiposSetor';
 
 export interface UsuarioGestao { username: string; nome: string }
 
@@ -35,6 +36,10 @@ export interface Contexto {
   usuarios: UsuarioGestao[];
   empresas: EmpresaGestao[];
   aviso: string;
+  /** Setores (organograma) para o filtro "Setor" da Visão Geral. */
+  setores: SetorParaFiltro[];
+  /** Quem está abaixo desta pessoa na hierarquia vigente hoje — vazio para quem não tem subordinado. */
+  subordinados: string[];
 }
 
 export interface Obrigacao { id: number; nome: string; esfera: Esfera; atividades: number }
@@ -101,8 +106,19 @@ export interface IntimacaoIn {
   responsavel: string; obs: string;
 }
 
+// ---------------------------------------------------------------- comentários (balancete, atividades, ocorrências) ----
+/** Um comentário. `respostaA` é o id de outro comentário do mesmo registro quando é uma resposta — a lista
+ * vem sempre em ordem cronológica (nunca aninhada); mostrar "em resposta a fulano" quando houver.
+ * `podeEditar`/`podeExcluir` já vêm calculados pelo backend (autor; excluir também pelo gestor). */
+export interface Comentario {
+  id: number; autor: string; texto: string; respostaA: number | null; criadoEm: string; editadoEm: string | null;
+  podeEditar: boolean; podeExcluir: boolean;
+}
+export interface ComentarioIn { texto: string; respostaA?: number | null }
+
 // ---------------------------------------------------------------- fechamento do balancete ----
-/** Situação de uma conta analítica no mês ('' = pendente). Em `pendente_terceiros`, `obs` é o motivo (obrigatório). */
+/** Situação de uma conta analítica no mês ('' = pendente). Marcar «pendente_terceiros» exige pelo menos um
+ * comentário já existente (o motivo da pendência) — comentários valem para qualquer situação. */
 export type SituacaoConta = '' | 'ok' | 'andamento' | 'na' | 'pendente_terceiros';
 /** De onde veio o prazo / o responsável: a própria conta, uma conta de cima, a regra geral ou nenhuma. */
 export type Origem = '' | 'conta' | 'grupo' | 'geral';
@@ -112,7 +128,7 @@ export interface ContaBalancete {
   conta: string; descricao: string; nivel: number; reduzido: string;
   diaUtil: number | null; prazo: string; origemPrazo: Origem;
   responsavel: string; origemResponsavel: Origem;
-  situacao: SituacaoConta; obs: string; marcadoPor: string; marcadoEm: string | null;
+  situacao: SituacaoConta; totalComentarios: number; marcadoPor: string; marcadoEm: string | null;
   /** Quando saiu de `pendente_terceiros` para outra situação; null enquanto pendente ou se nunca esteve. */
   pendenciaResolvidaEm: string | null;
 }
@@ -121,9 +137,11 @@ export interface Balancete {
   empresa: string; competencia: string; escopo: Escopo;
   diaUtilGeral: number | null; prazoGeral: string; calendario: string;
   contas: ContaBalancete[];
+  /** false = competência apagada: `contas` vem vazio mesmo a árvore do Focco existindo. */
+  gerada: boolean;
 }
 
-export interface MarcaBalanceteIn { empresa: string; competencia: string; conta: string; situacao: SituacaoConta; obs: string }
+export interface MarcaBalanceteIn { empresa: string; competencia: string; conta: string; situacao: SituacaoConta }
 
 export interface PrazoBalancete {
   id: number; conta: string; contaNome: string; competencia: string; diaUtil: number | null; calendario: string;
@@ -136,18 +154,20 @@ export interface ResponsavelBalancete {
 export interface RegrasBalancete {
   prazos: PrazoBalancete[]; responsaveis: ResponsavelBalancete[]; calendarios: { id: string; nome: string }[];
 }
+export interface RegrasExclusaoResultado { prazosRemovidos: number; responsaveisRemovidos: number }
 /** Conta vazia = prazo geral; `diaUtil` null numa conta = seguir a regra de cima. */
 export interface PrazoBalanceteIn { conta: string; competencia: string; diaUtil: number | null; calendario: string }
 /** Empresa vazia = todas; responsável vazio = seguir a regra de cima. */
 export interface ResponsavelBalanceteIn { empresa: string; conta: string; competencia: string; responsavel: string }
 
 export interface ResumoResponsavel {
-  responsavel: string; total: number; concluidas: number; andamento: number; pendentes: number; atrasadas: number;
-  proximoPrazo: string;
+  responsavel: string; total: number; concluidas: number; andamento: number; pendentes: number; pendentesTerceiros: number;
+  atrasadas: number; proximoPrazo: string;
 }
 export interface ResumoBalancete {
   competencia: string; escopo: Escopo; prazoGeral: string; aviso: string;
   empresas: { empresa: string; empresaNome: string; porResponsavel: ResumoResponsavel[] }[];
+  gerada: boolean;
 }
 
 // ---------------------------------------------------------------- calendário de dias não úteis ----

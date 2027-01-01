@@ -5,6 +5,7 @@
  *   atividade:   Em atraso / Vence hoje / A vencer (até 7 dias) / Programada
  *   processo e intimação: a situação gravada; aberto com prazo passado ganha «prazo vencido».
  */
+import { ROTULO_SITUACAO_OCORRENCIA, type Ocorrencia } from './tiposPlanejamento';
 import type { Atividade, Certificado, Intimacao, Processo } from './tipos';
 
 export type Tom = 'ok' | 'warn' | 'err' | 'neutro';
@@ -47,6 +48,17 @@ function situacaoComPrazo(situacao: string, prazo: string): Situacao {
 }
 export const situacaoProcesso = (p: Processo) => situacaoComPrazo(p.situacao, p.prazo);
 export const situacaoIntimacao = (i: Intimacao) => situacaoComPrazo(i.situacao, i.prazo);
+
+const FECHADAS_OCORRENCIA = new Set(['concluida', 'nao_aplicavel', 'cancelada']);
+
+/** `atrasada` já vem calculada pela API sobre o prazo interno efetivo (nunca status gravado). */
+export function situacaoOcorrencia(o: Ocorrencia): Situacao {
+  const aberto = !FECHADAS_OCORRENCIA.has(o.situacao);
+  const atrasado = aberto && o.atrasada;
+  const tom: Tom = !aberto ? 'ok' : atrasado ? 'err'
+    : o.situacao === 'em_andamento' || o.situacao === 'aguardando_setor' || o.situacao === 'pendente_liberacao' ? 'warn' : 'neutro';
+  return { rotulo: o.situacao === 'pendente' && atrasado ? 'Em atraso' : ROTULO_SITUACAO_OCORRENCIA[o.situacao], tom, aberto, atrasado };
+}
 
 /** Filtro de prazo das listas. */
 export type FiltroPrazo = '' | 'vencidos' | '7' | '30';

@@ -34,9 +34,9 @@ log = logging.getLogger("app")
 
 _SITUACAO_BALANCETE = {
     "ok": "concluida", "na": "nao_aplicavel", "andamento": "em_andamento", "": "pendente",
-    "pendente_terceiros": "aguardando_cliente",
+    "pendente_terceiros": "pendente",
 }
-_SITUACAO_PROCESSO = {"Concluído": "concluida", "Arquivado": "cancelada", "Aguardando retorno": "aguardando_cliente",
+_SITUACAO_PROCESSO = {"Concluído": "concluida", "Arquivado": "cancelada", "Aguardando retorno": "pendente",
                       "Em andamento": "em_andamento"}
 _SITUACAO_INTIMACAO = {"Respondida": "concluida", "Arquivada": "cancelada", "Em atendimento": "em_andamento",
                        "Em análise": "pendente"}

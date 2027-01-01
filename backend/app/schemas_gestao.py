@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 Texto = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 Obrigatorio = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 TextoLongo = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
+ComentarioTexto = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 
 def _data(v: str) -> str:
@@ -89,6 +90,38 @@ class EmpresaIn(_Entrada):
     obs: TextoLongo = ""
 
 
+class EmpresaInscricao(BaseModel):
+    id: int
+    empresa: str
+    uf: str
+    inscricao: str
+    vigenciaInicio: str
+    vigenciaFim: str
+
+
+class EmpresaInscricaoIn(_Entrada):
+    uf: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Z]{2}$")]
+    inscricao: Obrigatorio
+    vigenciaInicio: str = ""
+    vigenciaFim: str = ""
+
+
+class EmpresaEstabelecimento(BaseModel):
+    id: int
+    empresa: str
+    cnpj: str
+    uf: str
+    apelido: str
+    foccoEmpresaId: int | None = None
+
+
+class EmpresaEstabelecimentoIn(_Entrada):
+    cnpj: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\d{14}$|^\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}$")]
+    uf: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, pattern=r"^[A-Z]{2}$")] = ""
+    apelido: Obrigatorio
+    foccoEmpresaId: int | None = None
+
+
 class EmpresaConta(BaseModel):
     """Empresa (chave do grupo) em que uma conta analítica está cadastrada no Focco, com a descrição e o reduzido de lá."""
     empresa: int
@@ -106,6 +139,14 @@ class ContaFoccoPlano(BaseModel):
     empresas: list[EmpresaConta]
 
 
+class SetorParaFiltro(BaseModel):
+    """Setor com os usernames vigentes hoje — só o que a Visão Geral precisa para o filtro "Setor" (o
+    cadastro completo, com cargo/superior/vigência, é `schemas_gestao_setor.Setor`)."""
+    id: int
+    nome: str
+    membros: list[str]
+
+
 class Contexto(BaseModel):
     usuario: str
     # Quem pode editar os cadastros (Central de Acesso) vê todos os registros e alterna «Todos / Meus».
@@ -114,6 +155,11 @@ class Contexto(BaseModel):
     empresas: list[EmpresaGestao]
     # Aviso quando o Focco não respondeu (a lista de empresas vem vazia; os registros continuam).
     aviso: str = ""
+    # Setores (organograma) para o filtro "Setor" da Visão Geral.
+    setores: list[SetorParaFiltro] = []
+    # Quem está abaixo desta pessoa na hierarquia vigente hoje — vazio para quem não tem subordinado. Usado
+    # pelo front para decidir se mostra o alternador «Todos / Meus» também para quem não é gestor.
+    subordinados: list[str] = []
 
 
 # ---------------------------------------------------------------- registros ----
@@ -274,9 +320,10 @@ SituacaoConta = Literal["ok", "andamento", "na", "pendente_terceiros"]
 
 class ContaBalancete(BaseModel):
     """Nó da árvore do plano. Contas sintéticas (níveis 1 a 4) vêm só com código, descrição e nível; a
-    analítica (nível 5) traz prazo, responsável e situação do mês (situação vazia = pendente). Em
-    «pendente_terceiros», `obs` é o motivo da pendência; `pendenciaResolvidaEm` é quando ela deixou de ser
-    pendente de terceiros (nulo enquanto estiver pendente, ou se nunca esteve)."""
+    analítica (nível 5) traz prazo, responsável e situação do mês (situação vazia = pendente).
+    `totalComentarios` é quantos comentários a conta tem no mês (qualquer situação — ver `GestaoComentario`);
+    marcar «pendente_terceiros» exige pelo menos um. `pendenciaResolvidaEm` é quando ela deixou de ser pendente
+    de terceiros (nulo enquanto estiver pendente, ou se nunca esteve)."""
     conta: str
     descricao: str
     nivel: int
@@ -288,7 +335,7 @@ class ContaBalancete(BaseModel):
     responsavel: str = ""
     origemResponsavel: str = ""
     situacao: str = ""
-    obs: str = ""
+    totalComentarios: int = 0
     marcadoPor: str = ""
     marcadoEm: str | None = None
     pendenciaResolvidaEm: str | None = None
@@ -303,21 +350,53 @@ class Balancete(BaseModel):
     prazoGeral: str
     calendario: str
     contas: list[ContaBalancete]
+    # False = competência apagada (Cadastros › Fechamento do balancete): `contas` vem vazio mesmo a árvore do
+    # Focco existindo — "Gerar" traz de volta, sem perder nada (situações já marcadas só ficam invisíveis).
+    gerada: bool = True
 
 
 class MarcaBalanceteIn(_Entrada):
     empresa: EmpresaChave
     competencia: Competencia
     conta: ContaFocco
-    # Vazio = volta a pendente.
+    # Vazio = volta a pendente. «pendente_terceiros» exige pelo menos um comentário já existente para a conta
+    # no mês (o motivo da pendência) — checado no serviço, não aqui (depende do banco).
     situacao: Literal["", "ok", "andamento", "na", "pendente_terceiros"]
-    obs: TextoLongo = ""
 
-    @model_validator(mode="after")
-    def _terceiros_tem_motivo(self) -> "MarcaBalanceteIn":
-        if self.situacao == "pendente_terceiros" and not self.obs.strip():
-            raise ValueError("pendente de terceiros precisa do motivo da pendência")
-        return self
+
+# ---------------------------------------------------------------- comentários (balancete, atividades, ocorrências) ----
+class Comentario(BaseModel):
+    """Um comentário (ver `GestaoComentario`). `respostaA` é o id de outro comentário do mesmo registro quando
+    é uma resposta; a lista vem sempre em ordem cronológica (nunca aninhada) — o front mostra "em resposta a
+    fulano" quando houver. `podeEditar` = o autor sou eu (só o autor edita; excluir também pelo gestor)."""
+    id: int
+    autor: str
+    texto: str
+    respostaA: int | None = None
+    criadoEm: str
+    editadoEm: str | None = None
+    podeEditar: bool = False
+    podeExcluir: bool = False
+
+
+class ComentarioIn(_Entrada):
+    """Usado onde o registro já é identificado pela URL (atividades, ocorrências)."""
+    texto: ComentarioTexto
+    respostaA: int | None = None
+
+
+class ComentarioBalanceteIn(_Entrada):
+    """No balancete o registro é (empresa, competência, conta), não um id — por isso vem tudo no corpo, como
+    em `MarcaBalanceteIn`."""
+    empresa: EmpresaChave
+    competencia: Competencia
+    conta: ContaFocco
+    texto: ComentarioTexto
+    respostaA: int | None = None
+
+
+class ComentarioEditarIn(_Entrada):
+    texto: ComentarioTexto
 
 
 class PrazoBalancete(BaseModel):
@@ -377,6 +456,11 @@ class RegrasBalancete(BaseModel):
     calendarios: list[CalendarioOpcao]
 
 
+class RegrasExclusaoResultado(BaseModel):
+    prazosRemovidos: int
+    responsaveisRemovidos: int
+
+
 class ResumoResponsavel(BaseModel):
     responsavel: str
     total: int
@@ -385,7 +469,8 @@ class ResumoResponsavel(BaseModel):
     andamento: int
     # Sem marca.
     pendentes: int
-    # Em aberto (pendente ou em andamento) com o prazo passado.
+    pendentesTerceiros: int
+    # Em aberto (pendente, em andamento ou pendente de terceiros) com o prazo passado.
     atrasadas: int
     # Menor prazo entre as contas em aberto ('' = nenhuma em aberto ou sem prazo).
     proximoPrazo: str
@@ -403,6 +488,7 @@ class ResumoBalancete(BaseModel):
     prazoGeral: str
     empresas: list[ResumoEmpresa]
     aviso: str = ""
+    gerada: bool = True
 
 
 # ---------------------------------------------------------------- calendário de dias não úteis ----
